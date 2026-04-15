@@ -4,15 +4,11 @@
   "compatibility_date": "2026-04-13",
   "pages_build_output_dir": "./dist",
   "compatibility_flags": ["nodejs_compat"],
-  // Uncomment after running: npx wrangler d1 create edudrive-production
-  // "d1_databases": [
-  //   {
-  //     "binding": "DB",
-  //     "database_name": "edudrive-production",
-  //     "database_id": "YOUR_DATABASE_ID_HERE"
-  //   }
-  // ],
-  "vars": {
-    "JWT_SECRET": "edudrive-jwt-secret-change-in-production"
-  }
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "edudrive-production",
+      "database_id": "1645cd69-80fe-4883-9bd9-3999223af61e"
+    }
+  ]
 }
