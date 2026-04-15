@@ -1,88 +1,119 @@
-# EduDrive - Quản lý Video Học Tập từ Google Drive
+# EduDrive — Nền tảng Quản lý Video Học Tập
 
 ## Tổng quan
-Web app quản lý và xem video học tập lưu trữ trên Google Drive. Hỗ trợ đa tài khoản Gmail, tổ chức theo khóa học → chương → video.
+EduDrive là web app quản lý và xem video học tập từ Google Drive, hỗ trợ multi-account Drive storage.
 
-## Tính năng đã hoàn thành
-- ✅ **Đăng nhập bảo mật** với JWT token (admin & viewer)
-- ✅ **Xem video** trực tiếp từ Google Drive (embed iframe, không cần download)
-- ✅ **Quản lý khóa học** theo cấu trúc: Khóa học → Chương → Video  
-- ✅ **Sidebar navigation** với danh sách khóa học/chương
-- ✅ **Playlist** xem liên tiếp các video trong cùng chương
-- ✅ **Đánh dấu đã xem** cho từng video
-- ✅ **Trang admin** quản lý courses/chapters/videos/users
-- ✅ **Import hàng loạt** video bằng JSON
-- ✅ **Lấy Drive ID** tự động từ link Google Drive
-- ✅ **Quản lý người dùng** (thêm/xóa/đổi mật khẩu)
-- ✅ **Tìm kiếm** khóa học trong sidebar
+**Tính năng chính:**
+- 🔐 Đăng nhập bảo mật (JWT + cookie)
+- 📚 Quản lý khóa học → chương → bài học
+- ▶️ Xem video Google Drive trực tiếp (không cần tải xuống)
+- 🔒 Ẩn link Drive hoàn toàn (Drive ID không bao giờ lộ ra frontend)
+- ✅ Đánh dấu bài học đã xem / tiến độ học tập
+- 👑 Admin panel: quản lý nội dung, người dùng, import hàng loạt
+- 📱 Responsive design (mobile-friendly)
+
+## URLs
+- **Production**: https://edudrive-8ii.pages.dev
+- **Local Dev**: http://localhost:3000
 
 ## Tài khoản mặc định
-| Username | Password | Vai trò |
-|----------|----------|---------|
-| admin | admin123 | Admin (toàn quyền) |
-| viewer | viewer123 | Viewer (chỉ xem) |
+| Tên đăng nhập | Mật khẩu | Vai trò |
+|---|---|---|
+| admin | admin123 | 👑 Quản trị viên |
+| viewer | viewer123 | 👤 Học viên |
 
-> **⚠️ Quan trọng**: Đổi mật khẩu admin ngay sau khi deploy!
+> ⚠️ Hãy đổi mật khẩu admin ngay sau khi đăng nhập lần đầu!
 
-## Cấu trúc URL
-| URL | Mô tả |
-|-----|-------|
-| `/` | Trang chủ - danh sách khóa học |
-| `/login` | Trang đăng nhập |
-| `/watch/:id` | Xem video |
-| `/admin` | Trang quản trị (admin only) |
-| `/api/auth/login` | POST - Đăng nhập |
-| `/api/courses` | GET/POST - Danh sách/thêm khóa học |
-| `/api/courses/:id/chapters` | GET/POST - Chapters của khóa học |
-| `/api/chapters/:id/videos` | GET/POST - Videos của chương |
-| `/api/videos/:id` | PUT/DELETE - Sửa/xóa video |
-| `/api/users` | GET/POST - Quản lý users (admin) |
+## API Endpoints
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/auth/login` | Đăng nhập |
+| GET | `/api/auth/me` | Thông tin user hiện tại |
+| GET | `/api/courses` | Danh sách khóa học |
+| GET | `/api/courses/:id/chapters` | Danh sách chương |
+| GET | `/api/chapters/:id/videos` | Danh sách bài học |
+| GET | `/api/video/:id/token` | Lấy token bảo mật để xem video |
+| GET | `/api/video/embed/:token` | Embed video player (ẩn Drive ID) |
+| POST | `/api/videos/:id/watched` | Đánh dấu đã xem |
 
-## Cấu trúc dữ liệu
+## Cấu trúc Data
 ```
-courses → chapters → videos
-                     ↓
-               watch_progress (user × video)
+Course (Khóa học)
+  └── Chapter (Chương)
+        └── Video (Bài học)
+              └── drive_file_id (ẩn, chỉ backend biết)
 ```
 
-## Hướng dẫn thêm video
-1. Mở file video trên Google Drive → chuột phải → **Chia sẻ** → **Bất kỳ ai có liên kết**
-2. Vào **Admin → Import** → Paste link để lấy File ID tự động
-3. Hoặc vào **Admin → Khóa học** → chọn Chương → Thêm video
+## Storage
+- **Database**: Cloudflare D1 (SQLite) — ID: `1645cd69-80fe-4883-9bd9-3999223af61e`
+- **Auth**: JWT tokens + HTTP-only cookies
+- **Video**: Google Drive embed (token-based proxy)
 
-## Deploy với Cloudflare D1
-```bash
-# 1. Tạo D1 database
-npx wrangler d1 create edudrive-production
+## Bảo mật
+- Drive File ID **không bao giờ** được gửi xuống frontend
+- Video được phát qua backend proxy với token có thời hạn 2 giờ
+- Không có nút/link nào dẫn thẳng đến Google Drive
+- Context menu bị chặn trên trang xem video
 
-# 2. Copy database_id vào wrangler.jsonc
-
-# 3. Chạy migrations
-npm run db:migrate:prod
-
-# 4. Deploy
-npm run deploy
-```
+## Fix video >100MB
+Video lớn >100MB trên Google Drive thường bị chặn play. EduDrive giải quyết bằng:
+1. Dùng URL strategy: `/preview?rm=minimal` (tắt toolbar Drive)
+2. Fallback sang `/preview` tiêu chuẩn
+3. Fallback sang `?usp=sharing&rm=minimal`
+4. Fallback sang `docs.google.com` domain
+5. Timeout 12s mỗi lần thử, tự động chuyển strategy
 
 ## Tech Stack
-- **Backend**: Hono (TypeScript) + Cloudflare Workers
-- **Frontend**: Vanilla JS + TailwindCSS CDN + FontAwesome
-- **Database**: Cloudflare D1 (SQLite) - production | In-memory mock - dev
-- **Auth**: Custom JWT (HMAC-SHA256)
-- **Video**: Google Drive embed iframe
+- **Backend**: Hono + TypeScript trên Cloudflare Workers
+- **Database**: Cloudflare D1 (SQLite)
+- **Frontend**: Vanilla JS SPA
+- **CSS**: Custom dark theme (không dùng Tailwind)
+- **Icons**: FontAwesome 6.5
+- **HTTP**: Axios
 - **Deploy**: Cloudflare Pages
 
-## Deploy với Cloudflare D1 (đã hoàn thành)
-| Thành phần | Chi tiết |
-|-----------|---------|
-| **Pages URL** | https://edudrive-8ii.pages.dev |
-| **D1 Database** | `edudrive-production` |
-| **Database ID** | `1645cd69-80fe-4883-9bd9-3999223af61e` |
-| **Account ID** | `b457ad403673fb106d0a5320e44c5d3f` |
-| **JWT Secret** | Stored as Cloudflare Pages secret |
+## Deploy lên Cloudflare Pages
 
-## Platform
-- **Platform**: Cloudflare Pages + D1 Database
-- **Status**: ✅ Active (Production)
-- **Production URL**: https://edudrive-8ii.pages.dev
-- **Last Updated**: 2026-04-15
+### Yêu cầu
+1. Cloudflare API token với quyền: Pages Edit, D1 Edit, Workers Scripts Edit
+2. D1 database đã tạo (ID: `1645cd69-80fe-4883-9bd9-3999223af61e`)
+
+### Lệnh deploy
+```bash
+export CLOUDFLARE_API_TOKEN="your-token-here"
+npm run build
+npx wrangler pages deploy dist --project-name edudrive --commit-dirty=true
+```
+
+### Variables & Secrets
+```bash
+# JWT Secret (quan trọng!)
+npx wrangler pages secret put JWT_SECRET --project-name edudrive
+```
+
+## Phát triển Local
+```bash
+# Cài dependencies
+npm install
+
+# Apply migrations (lần đầu)
+npx wrangler d1 migrations apply edudrive-production --local
+
+# Start local dev server
+npm run build
+pm2 start ecosystem.config.cjs
+
+# Xem logs
+pm2 logs edudrive --nostream
+```
+
+## Cập nhật gần đây (v2.0)
+- ✨ Redesign UI với dark theme mới (blue-indigo palette)
+- 🎨 Stat cards, welcome hero, improved video cards
+- 🔧 Enhanced video embed với 4 fallback strategies cho video >100MB
+- 🔒 Xóa hoàn toàn link Drive khỏi frontend
+- 📱 Cải thiện responsive mobile
+- 🛡️ Axios interceptor auto-logout khi hết phiên
+
+---
+*Last updated: April 2026*
