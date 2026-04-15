@@ -1,13 +1,25 @@
-// ═══════════════════════════════════════════════════════
-//  EduDrive - Video Learning Manager
-//  Frontend SPA with vanilla JS
-// ═══════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════
+//  EduDrive — Frontend SPA
+//  Security: Drive IDs never exposed to frontend
+//  Video: Token-based iframe embed (bypass 100MB)
+//  v2.0 — Enhanced UI + Drive link hidden
+// ═══════════════════════════════════════════════════
 
-const API = axios.create({ baseURL: '/' })
-API.defaults.withCredentials = true
+const API = axios.create({ baseURL: '/', withCredentials: true })
 
-// ─── State ────────────────────────────────────────────
-const state = {
+// Disable default error for 401 (handled by interceptor)
+API.interceptors.response.use(
+  r => r,
+  err => {
+    if (err.response?.status === 401 && window.location.pathname !== '/login') {
+      clearToken(); S.user = null; go('/login')
+    }
+    return Promise.reject(err)
+  }
+)
+
+// ─── State ────────────────────────────────────────
+const S = {
   user: null,
   courses: [],
   currentCourse: null,
@@ -15,1268 +27,1365 @@ const state = {
   currentChapter: null,
   videos: [],
   currentVideo: null,
-  view: 'login', // login | home | watch | admin
-  sidebarOpen: false,
-  loading: false,
 }
 
-// ─── Router ───────────────────────────────────────────
-function getRoute() {
-  const path = window.location.pathname
-  if (path === '/login') return 'login'
-  if (path.startsWith('/watch')) return 'watch'
-  if (path.startsWith('/admin')) return 'admin'
-  return 'home'
-}
+// ─── Auth helpers ──────────────────────────────────
+function getToken() { return localStorage.getItem('edu_token') }
+function setToken(t) { localStorage.setItem('edu_token', t) }
+function clearToken() { localStorage.removeItem('edu_token') }
+function authH() { const t = getToken(); return t ? { Authorization: `Bearer ${t}` } : {} }
 
-function navigate(path) {
-  window.history.pushState({}, '', path)
+async function apiFetch(method, url, data) {
+  const res = await API({ method, url, data, headers: authH() })
+  return res.data
+}
+const apiGet  = url      => apiFetch('get', url)
+const apiPost = (url, d) => apiFetch('post', url, d)
+const apiPut  = (url, d) => apiFetch('put', url, d)
+const apiDel  = url      => apiFetch('delete', url)
+
+// ─── Router ────────────────────────────────────────
+function path() { return window.location.pathname }
+
+function go(p) {
+  window.history.pushState({}, '', p)
   render()
 }
 
-window.addEventListener('popstate', () => render())
+window.addEventListener('popstate', render)
 
-// ─── Auth ─────────────────────────────────────────────
-async function checkAuth() {
+// ─── Init ──────────────────────────────────────────
+async function init() {
   try {
-    const token = localStorage.getItem('token')
-    if (!token) return null
-    const res = await API.get('/api/auth/me', {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    return res.data
-  } catch {
-    localStorage.removeItem('token')
-    return null
+    if (getToken()) {
+      S.user = await apiGet('/api/auth/me')
+    }
+  } catch { clearToken() }
+  render()
+}
+
+function render() {
+  const p = path()
+  if (!S.user && p !== '/login') { renderLogin(); return }
+  if (p === '/login') { renderLogin(); return }
+  if (p.startsWith('/watch')) { renderWatch(); return }
+  if (p.startsWith('/admin')) { renderAdmin(); return }
+  renderHome()
+}
+
+// ═══════════════════════════════════════════════════
+//  LOGIN
+// ═══════════════════════════════════════════════════
+function renderLogin() {
+  document.getElementById('app').innerHTML = `
+  <div class="login-page">
+    <div class="login-bg">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+    </div>
+    <div class="login-card">
+      <div class="login-logo">
+        <div class="login-logo-icon">
+          <i class="fas fa-graduation-cap"></i>
+        </div>
+        <h1>EduDrive</h1>
+        <p>Nền tảng học tập trực tuyến</p>
+      </div>
+
+      <div id="login-alert" class="alert alert-error hidden">
+        <i class="fas fa-exclamation-circle"></i>
+        <span id="login-alert-msg"></span>
+      </div>
+
+      <form id="login-form" autocomplete="on">
+        <div class="form-group">
+          <label class="form-label">Tên đăng nhập</label>
+          <div class="input-wrap">
+            <i class="fas fa-user input-icon"></i>
+            <input id="inp-user" type="text" name="username" class="form-input"
+              placeholder="Nhập tên đăng nhập" required autocomplete="username">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Mật khẩu</label>
+          <div class="input-wrap">
+            <i class="fas fa-lock input-icon"></i>
+            <input id="inp-pass" type="password" name="password" class="form-input"
+              placeholder="••••••••" required autocomplete="current-password">
+            <button type="button" class="input-action" onclick="togglePwd()">
+              <i class="fas fa-eye" id="pwd-eye"></i>
+            </button>
+          </div>
+        </div>
+        <button type="submit" class="login-submit" id="login-btn">
+          <i class="fas fa-sign-in-alt"></i>&nbsp; Đăng nhập
+        </button>
+      </form>
+
+      <p style="text-align:center;font-size:12px;color:var(--text-muted);margin-top:24px;">
+        © 2024 EduDrive &nbsp;·&nbsp; Powered by Cloudflare
+      </p>
+    </div>
+  </div>`
+
+  document.getElementById('login-form').onsubmit = async e => {
+    e.preventDefault()
+    const btn = document.getElementById('login-btn')
+    const alertEl = document.getElementById('login-alert')
+    alertEl.classList.add('hidden')
+    btn.disabled = true
+    btn.innerHTML = '<span class="spinner"></span>&nbsp; Đang đăng nhập...'
+    try {
+      const data = await apiPost('/api/auth/login', {
+        username: document.getElementById('inp-user').value.trim(),
+        password: document.getElementById('inp-pass').value
+      })
+      setToken(data.token)
+      S.user = data.user
+      go('/')
+    } catch (err) {
+      const msg = err.response?.data?.error || 'Sai tên đăng nhập hoặc mật khẩu'
+      document.getElementById('login-alert-msg').textContent = msg
+      alertEl.classList.remove('hidden')
+      btn.disabled = false
+      btn.innerHTML = '<i class="fas fa-sign-in-alt"></i>&nbsp; Đăng nhập'
+    }
   }
 }
 
-async function login(username, password) {
-  const res = await API.post('/api/auth/login', { username, password })
-  if (res.data.token) localStorage.setItem('token', res.data.token)
-  return res.data
+function togglePwd() {
+  const i = document.getElementById('inp-pass')
+  const eye = document.getElementById('pwd-eye')
+  if (i.type === 'password') { i.type = 'text'; eye.className = 'fas fa-eye-slash' }
+  else { i.type = 'password'; eye.className = 'fas fa-eye' }
 }
 
 async function logout() {
-  await API.post('/api/auth/logout').catch(() => {})
-  localStorage.removeItem('token')
-  state.user = null
-  navigate('/login')
+  await apiPost('/api/auth/logout', {}).catch(() => {})
+  clearToken(); S.user = null; go('/login')
 }
 
-// ─── API Helpers ──────────────────────────────────────
-function authHeader() {
-  const token = localStorage.getItem('token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
-async function apiGet(url) {
-  const res = await API.get(url, { headers: authHeader() })
-  return res.data
-}
-
-async function apiPost(url, data) {
-  const res = await API.post(url, data, { headers: authHeader() })
-  return res.data
-}
-
-async function apiPut(url, data) {
-  const res = await API.put(url, data, { headers: authHeader() })
-  return res.data
-}
-
-async function apiDelete(url) {
-  const res = await API.delete(url, { headers: authHeader() })
-  return res.data
-}
-
-// ─── Data Loaders ─────────────────────────────────────
-async function loadCourses() {
-  state.courses = await apiGet('/api/courses')
-}
-
-async function loadChapters(courseId) {
-  state.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
-}
-
-async function loadVideos(chapterId) {
-  state.videos = await apiGet(`/api/chapters/${chapterId}/videos`)
-}
-
-// ─── Render Engine ────────────────────────────────────
-function render() {
-  const route = getRoute()
-  const app = document.getElementById('app')
-
-  if (!state.user && route !== 'login') {
-    renderLogin()
-    return
-  }
-
-  if (route === 'login') { renderLogin(); return }
-  if (route === 'watch') { renderWatchPage(); return }
-  if (route === 'admin') { renderAdminPage(); return }
-  renderHomePage()
-}
-
-// ─── LOGIN PAGE ───────────────────────────────────────
-function renderLogin() {
+// ═══════════════════════════════════════════════════
+//  HOME
+// ═══════════════════════════════════════════════════
+function renderHome() {
   document.getElementById('app').innerHTML = `
-  <div class="min-h-screen flex items-center justify-center p-4" style="background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%);">
-    <div class="w-full max-w-md">
-      <div class="text-center mb-8">
-        <div class="inline-flex items-center justify-center w-20 h-20 rounded-2xl mb-4" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-          <i class="fas fa-play-circle text-4xl text-white"></i>
-        </div>
-        <h1 class="text-3xl font-bold text-white">EduDrive</h1>
-        <p class="text-slate-400 mt-2">Nền tảng học tập từ Google Drive</p>
-      </div>
-      <div class="glass rounded-2xl p-8">
-        <h2 class="text-xl font-semibold text-white mb-6">Đăng nhập</h2>
-        <div id="login-error" class="hidden mb-4 p-3 rounded-lg bg-red-500/20 border border-red-500/50 text-red-300 text-sm"></div>
-        <form id="login-form" class="space-y-4">
-          <div>
-            <label class="block text-sm text-slate-400 mb-2">Tên đăng nhập</label>
-            <div class="relative">
-              <i class="fas fa-user absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-              <input type="text" id="login-username" placeholder="username" required
-                class="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition">
-            </div>
-          </div>
-          <div>
-            <label class="block text-sm text-slate-400 mb-2">Mật khẩu</label>
-            <div class="relative">
-              <i class="fas fa-lock absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-              <input type="password" id="login-password" placeholder="••••••••" required
-                class="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition">
-              <button type="button" onclick="togglePassword()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
-                <i class="fas fa-eye" id="pwd-eye"></i>
-              </button>
-            </div>
-          </div>
-          <button type="submit" id="login-btn"
-            class="w-full py-3 rounded-xl text-white font-semibold btn-primary transition flex items-center justify-center gap-2">
-            <i class="fas fa-sign-in-alt"></i> Đăng nhập
-          </button>
-        </form>
-        <p class="text-center text-slate-500 text-xs mt-6">© 2024 EduDrive. Powered by Google Drive.</p>
-      </div>
-    </div>
-  </div>`
-
-  document.getElementById('login-form').addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const btn = document.getElementById('login-btn')
-    const errEl = document.getElementById('login-error')
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Đang đăng nhập...'
-    btn.disabled = true
-    errEl.classList.add('hidden')
-    try {
-      const data = await login(
-        document.getElementById('login-username').value,
-        document.getElementById('login-password').value
-      )
-      state.user = data.user
-      navigate('/')
-    } catch (err) {
-      errEl.textContent = err.response?.data?.error || 'Sai tên đăng nhập hoặc mật khẩu'
-      errEl.classList.remove('hidden')
-      btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Đăng nhập'
-      btn.disabled = false
-    }
-  })
-}
-
-function togglePassword() {
-  const inp = document.getElementById('login-password')
-  const eye = document.getElementById('pwd-eye')
-  if (inp.type === 'password') { inp.type = 'text'; eye.className = 'fas fa-eye-slash' }
-  else { inp.type = 'password'; eye.className = 'fas fa-eye' }
-}
-
-// ─── HOME PAGE ────────────────────────────────────────
-function renderHomePage() {
-  document.getElementById('app').innerHTML = `
-  <div class="flex h-screen overflow-hidden">
-    ${renderSidebar()}
-    <div class="flex-1 flex flex-col overflow-hidden main-content">
-      ${renderTopbar()}
-      <main class="flex-1 overflow-y-auto p-6" id="main-content">
-        <div class="text-center py-20 text-slate-500">
-          <i class="fas fa-graduation-cap text-6xl mb-4 opacity-30"></i>
-          <p class="text-lg">Chọn khóa học từ menu bên trái</p>
-        </div>
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+  <div class="app-layout">
+    ${buildSidebar()}
+    <div class="main-wrap">
+      ${buildTopbar()}
+      <main class="main-content" id="main-content">
+        ${buildWelcome()}
       </main>
     </div>
   </div>`
-  loadAndRenderCoursesList()
+  loadCoursesNav()
 }
 
-function renderSidebar() {
+function buildSidebar() {
+  const u = S.user
+  const isAdmin = u?.role === 'admin'
   return `
-  <aside class="sidebar bg-slate-900 border-r border-slate-800 flex flex-col" id="sidebar">
-    <div class="p-4 border-b border-slate-800">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-          <i class="fas fa-play text-white text-sm"></i>
-        </div>
-        <div>
-          <h1 class="font-bold text-white text-lg leading-tight">EduDrive</h1>
-          <p class="text-xs text-slate-500">Video Learning</p>
-        </div>
-        <button onclick="closeSidebar()" class="ml-auto md:hidden text-slate-400 hover:text-white">
-          <i class="fas fa-times"></i>
-        </button>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <div class="sidebar-logo-icon"><i class="fas fa-graduation-cap"></i></div>
+      <div class="sidebar-logo-text">
+        <div class="brand">EduDrive</div>
+        <div class="tagline">Learning Platform</div>
+      </div>
+      <button class="icon-btn" style="margin-left:auto;display:none" id="sidebar-close-btn" onclick="closeSidebar()">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+
+    <div class="sidebar-search">
+      <div class="search-box">
+        <i class="fas fa-search"></i>
+        <input type="text" placeholder="Tìm khóa học..." id="search-inp" oninput="filterCourses(this.value)">
       </div>
     </div>
-    <div class="p-3 border-b border-slate-800">
-      <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800">
-        <i class="fas fa-search text-slate-400 text-sm"></i>
-        <input type="text" placeholder="Tìm kiếm..." id="search-input"
-          class="bg-transparent text-white text-sm outline-none flex-1 placeholder-slate-500"
-          oninput="filterCourses(this.value)">
+
+    <nav class="sidebar-nav" id="courses-nav">
+      <div class="loading-screen" style="padding:30px 0">
+        <div class="spinner"></div>
+        <p>Đang tải...</p>
       </div>
-    </div>
-    <div class="flex-1 overflow-y-auto py-2" id="courses-sidebar">
-      <div class="px-4 py-3 text-center text-slate-500 text-sm">
-        <i class="fas fa-spinner fa-spin mr-2"></i>Đang tải...
-      </div>
-    </div>
-    <div class="p-4 border-t border-slate-800">
-      <div class="flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-800">
-        <div class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-          ${state.user?.username?.[0]?.toUpperCase() || 'U'}
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="user-card">
+        <div class="user-avatar">${u?.username?.[0]?.toUpperCase() || 'U'}</div>
+        <div class="user-info">
+          <div class="user-name">${u?.username || ''}</div>
+          <div class="user-role">${isAdmin ? '👑 Quản trị viên' : '👤 Học viên'}</div>
         </div>
-        <div class="flex-1 min-w-0">
-          <p class="text-white text-sm font-medium truncate">${state.user?.username || ''}</p>
-          <p class="text-xs text-slate-500">${state.user?.role === 'admin' ? '👑 Admin' : '👤 Viewer'}</p>
-        </div>
-        <div class="flex gap-1">
-          ${state.user?.role === 'admin' ? `<button onclick="navigate('/admin')" title="Quản trị" class="text-slate-400 hover:text-indigo-400 transition p-1"><i class="fas fa-cog"></i></button>` : ''}
-          <button onclick="logout()" title="Đăng xuất" class="text-slate-400 hover:text-red-400 transition p-1"><i class="fas fa-sign-out-alt"></i></button>
+        <div class="user-actions">
+          ${isAdmin ? `<button class="icon-btn" title="Quản trị" onclick="go('/admin')"><i class="fas fa-cog"></i></button>` : ''}
+          <button class="icon-btn danger" title="Đăng xuất" onclick="logout()"><i class="fas fa-sign-out-alt"></i></button>
         </div>
       </div>
     </div>
   </aside>`
 }
 
-function renderTopbar() {
+function buildTopbar(breadcrumb = '') {
+  const isAdmin = S.user?.role === 'admin'
   return `
-  <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center gap-4">
-    <button onclick="toggleSidebar()" class="md:hidden text-slate-400 hover:text-white">
-      <i class="fas fa-bars text-xl"></i>
+  <header class="topbar">
+    <button class="icon-btn topbar-hamburger" onclick="openSidebar()" style="display:flex">
+      <i class="fas fa-bars"></i>
     </button>
-    <div id="breadcrumb" class="flex items-center gap-2 text-sm text-slate-400 flex-1 min-w-0">
-      <span class="text-white font-medium">Khóa học</span>
+    <div class="breadcrumb" id="breadcrumb">
+      <i class="fas fa-house" style="color:var(--text-muted);font-size:11px;cursor:pointer" onclick="showWelcome()" title="Trang chủ"></i>
+      <span class="sep">/</span>
+      <span class="current">${breadcrumb || 'Trang chủ'}</span>
     </div>
-    <div class="flex items-center gap-2">
-      ${state.user?.role === 'admin' ? `
-      <button onclick="navigate('/admin')" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 transition text-sm">
-        <i class="fas fa-cog"></i><span class="hidden sm:inline">Quản trị</span>
+    <div class="topbar-actions">
+      ${isAdmin ? `
+      <button class="btn btn-secondary btn-sm" onclick="go('/admin')" title="Quản trị">
+        <i class="fas fa-sliders"></i>
+        <span style="display:none" id="admin-btn-text"> Quản trị</span>
       </button>` : ''}
-      <button onclick="logout()" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-red-400 transition text-sm">
-        <i class="fas fa-sign-out-alt"></i><span class="hidden sm:inline">Thoát</span>
+      <button class="icon-btn" onclick="logout()" title="Đăng xuất">
+        <i class="fas fa-sign-out-alt"></i>
       </button>
     </div>
   </header>`
 }
 
-async function loadAndRenderCoursesList() {
+function buildWelcome() {
+  const u = S.user
+  const hour = new Date().getHours()
+  const greeting = hour < 5 ? 'Chào buổi đêm' : hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
+  const greetEmoji = hour < 5 ? '🌙' : hour < 12 ? '☀️' : hour < 18 ? '🌤️' : '🌙'
+  return `
+  <div class="fade-in" style="max-width:720px;margin:0 auto;padding-top:8px">
+    <div class="welcome-hero">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px">
+        <div>
+          <div style="font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px">
+            ${greetEmoji} ${greeting}
+          </div>
+          <h2 style="font-size:24px;color:var(--text-primary);margin-bottom:6px;font-weight:800">
+            Xin chào, <span class="text-gradient">${u?.username}</span>!
+          </h2>
+          <p style="font-size:14px;color:var(--text-muted);line-height:1.6">
+            Sẵn sàng học tiếp hôm nay chưa? Chọn khóa học từ menu bên trái để bắt đầu.
+          </p>
+        </div>
+        <div style="width:62px;height:62px;border-radius:16px;background:linear-gradient(135deg,rgba(37,99,235,.15),rgba(99,102,241,.1));border:1px solid rgba(79,142,247,.15);display:flex;align-items:center;justify-content:center;font-size:28px;flex-shrink:0">
+          🎓
+        </div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px">
+      <div class="stat-card">
+        <div class="stat-card-icon" style="color:var(--primary)"><i class="fas fa-graduation-cap"></i></div>
+        <div class="stat-card-label">Khóa học</div>
+        <div class="stat-card-value" id="stat-courses">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-card-icon" style="color:var(--accent-cyan)"><i class="fas fa-play-circle"></i></div>
+        <div class="stat-card-label">Tổng bài</div>
+        <div class="stat-card-value" id="stat-videos">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-card-icon" style="color:var(--success)"><i class="fas fa-check-circle"></i></div>
+        <div class="stat-card-label">Đã xem</div>
+        <div class="stat-card-value" id="stat-watched">—</div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:22px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px">
+        <div style="width:28px;height:28px;border-radius:8px;background:rgba(245,158,11,.1);display:flex;align-items:center;justify-content:center">
+          <i class="fas fa-lightbulb" style="color:var(--warning);font-size:13px"></i>
+        </div>
+        <h3 style="font-size:14px;font-weight:700;color:var(--text-primary)">Hướng dẫn sử dụng</h3>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        ${[
+          ['Chọn khóa học từ thanh bên trái', 'Tìm kiếm hoặc click vào tên khóa học'],
+          ['Mở chương học để xem danh sách', 'Click vào tên chương để hiện bài học'],
+          ['Click vào bài học để xem video', 'Video phát trực tiếp, không cần tải xuống']
+        ].map(([title, desc], i) => `
+        <div style="display:flex;gap:12px;align-items:flex-start">
+          <div style="width:26px;height:26px;border-radius:50%;background:rgba(79,142,247,.12);border:1px solid rgba(79,142,247,.2);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:var(--primary);flex-shrink:0;margin-top:1px">${i+1}</div>
+          <div>
+            <div style="font-size:13px;font-weight:600;color:var(--text-primary);line-height:1.4">${title}</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px">${desc}</div>
+          </div>
+        </div>`).join('')}
+      </div>
+    </div>
+  </div>`
+}
+
+let allCourses = []
+async function loadCoursesNav() {
   try {
-    await loadCourses()
-    renderCoursesList(state.courses)
+    S.courses = await apiGet('/api/courses')
+    allCourses = S.courses
+    renderCoursesNav(S.courses)
+    // Update stats
+    const totalVideos = S.courses.reduce((a, c) => a + (c.video_count || 0), 0)
+    const el = n => document.getElementById(n)
+    if (el('stat-courses')) el('stat-courses').textContent = S.courses.length
+    if (el('stat-videos')) el('stat-videos').textContent = totalVideos
+    if (el('stat-watched')) el('stat-watched').textContent = '—'
   } catch (err) {
-    document.getElementById('courses-sidebar').innerHTML = `
-      <div class="px-4 py-3 text-red-400 text-sm">
-        <i class="fas fa-exclamation-triangle mr-2"></i>Lỗi tải dữ liệu
+    document.getElementById('courses-nav').innerHTML = `
+      <div class="empty-state">
+        <i class="fas fa-exclamation-triangle empty-icon"></i>
+        <p style="font-size:12px">Lỗi tải dữ liệu</p>
       </div>`
   }
 }
 
-let allCourses = []
-function renderCoursesList(courses) {
-  allCourses = courses
-  const container = document.getElementById('courses-sidebar')
+function renderCoursesNav(courses) {
+  const nav = document.getElementById('courses-nav')
+  if (!nav) return
   if (!courses.length) {
-    container.innerHTML = `<div class="px-4 py-8 text-center text-slate-500 text-sm"><i class="fas fa-folder-open text-2xl mb-2 block opacity-30"></i>Chưa có khóa học</div>`
+    nav.innerHTML = `<div class="empty-state" style="padding:30px 10px">
+      <span class="empty-icon">📚</span>
+      <p style="font-size:12px">Chưa có khóa học</p>
+    </div>`
     return
   }
-  container.innerHTML = courses.map((c, i) => `
-    <div class="course-item cursor-pointer transition rounded-lg mx-2 mb-1" data-id="${c.id}" onclick="selectCourse(${c.id}, this)">
-      <div class="flex items-center gap-3 px-3 py-2.5">
-        <div class="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold flex-shrink-0" style="background: ${getCourseColor(i)}20; color: ${getCourseColor(i)};">
-          ${i+1}
+  const colors = ['#6366f1','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4','#ef4444','#f97316']
+  nav.innerHTML = `
+    <div class="nav-section-label">Khóa học (${courses.length})</div>
+    ${courses.map((c, i) => {
+      const col = colors[i % colors.length]
+      return `
+      <div class="course-item" data-id="${c.id}" onclick="selectCourse(${c.id},this)">
+        <div class="course-item-header">
+          <div class="course-num" style="background:${col}20;color:${col}">${i+1}</div>
+          <div class="course-info">
+            <div class="course-title">${c.title}</div>
+            <div class="course-meta">${c.chapter_count||0} chương · ${c.video_count||0} bài</div>
+          </div>
+          <i class="fas fa-chevron-right course-chevron"></i>
         </div>
-        <div class="flex-1 min-w-0">
-          <p class="text-white text-sm font-medium truncate">${c.title}</p>
-          <p class="text-xs text-slate-500">${c.video_count || 0} video · ${c.chapter_count || 0} chương</p>
-        </div>
-        <i class="fas fa-chevron-right text-slate-600 text-xs flex-shrink-0"></i>
-      </div>
-      <div class="chapters-container hidden" id="chapters-${c.id}"></div>
-    </div>`).join('')
+        <div class="chapters-container hidden" id="chs-${c.id}"></div>
+      </div>`
+    }).join('')}`
 }
 
 function filterCourses(q) {
-  if (!q.trim()) { renderCoursesList(allCourses); return }
-  const filtered = allCourses.filter(c => c.title.toLowerCase().includes(q.toLowerCase()))
-  renderCoursesList(filtered)
-}
-
-function getCourseColor(i) {
-  const colors = ['#6366f1', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444']
-  return colors[i % colors.length]
+  const filtered = q.trim() ? allCourses.filter(c => c.title.toLowerCase().includes(q.toLowerCase())) : allCourses
+  renderCoursesNav(filtered)
 }
 
 async function selectCourse(courseId, el) {
-  // Toggle
   const wasActive = el.classList.contains('active')
+  // Close all
   document.querySelectorAll('.course-item').forEach(e => {
     e.classList.remove('active')
     e.querySelector('.chapters-container')?.classList.add('hidden')
-    const icon = e.querySelector('.fa-chevron-right') || e.querySelector('.fa-chevron-down')
-    if (icon) { icon.className = 'fas fa-chevron-right text-slate-600 text-xs flex-shrink-0' }
   })
-  if (wasActive) {
-    state.currentCourse = null
-    showCourseOverview()
-    return
-  }
+  if (wasActive) { showWelcome(); return }
+
   el.classList.add('active')
-  const icon = el.querySelector('.fas.fa-chevron-right') || el.querySelector('.fas.fa-chevron-down')
-  if (icon) icon.className = 'fas fa-chevron-down text-indigo-400 text-xs flex-shrink-0'
-  state.currentCourse = state.courses.find(c => c.id === courseId)
-  const chaptersEl = document.getElementById(`chapters-${courseId}`)
-  chaptersEl.innerHTML = `<div class="py-2 px-3 text-xs text-slate-500"><i class="fas fa-spinner fa-spin mr-1"></i>Đang tải...</div>`
-  chaptersEl.classList.remove('hidden')
+  S.currentCourse = S.courses.find(c => c.id === courseId)
+  const chsEl = document.getElementById(`chs-${courseId}`)
+  chsEl.innerHTML = `<div style="padding:8px 10px"><div class="spinner" style="width:16px;height:16px;border-width:2px"></div></div>`
+  chsEl.classList.remove('hidden')
+
   try {
-    await loadChapters(courseId)
-    renderChaptersList(chaptersEl, state.chapters)
+    S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
+    renderChaptersInNav(chsEl, S.chapters)
     showCourseOverview()
-  } catch (err) {
-    chaptersEl.innerHTML = `<div class="py-2 px-3 text-xs text-red-400">Lỗi tải dữ liệu</div>`
-  }
+  } catch { chsEl.innerHTML = `<p style="font-size:11px;color:var(--danger);padding:8px 10px">Lỗi tải dữ liệu</p>` }
 }
 
-function renderChaptersList(container, chapters) {
+function renderChaptersInNav(container, chapters) {
   if (!chapters.length) {
-    container.innerHTML = `<div class="py-2 px-3 text-xs text-slate-500 ml-4">Chưa có chương</div>`
+    container.innerHTML = `<p style="font-size:11px;color:var(--text-muted);padding:8px 10px">Chưa có chương</p>`
     return
   }
-  container.innerHTML = chapters.map((ch, i) => `
-    <div class="chapter-item cursor-pointer transition rounded-lg mx-2 mb-0.5 ml-4" data-id="${ch.id}" onclick="selectChapter(${ch.id}, this, event)">
-      <div class="flex items-center gap-2 px-3 py-2">
-        <i class="fas fa-folder text-yellow-500 text-xs flex-shrink-0"></i>
-        <div class="flex-1 min-w-0">
-          <p class="text-slate-300 text-xs font-medium truncate">${ch.title}</p>
-          <p class="text-xs text-slate-500">${ch.video_count || 0} video</p>
+  container.innerHTML = chapters.map(ch => `
+    <div class="chapter-item" data-id="${ch.id}" onclick="selectChapter(${ch.id},this,event)">
+      <div class="chapter-item-inner">
+        <i class="fas fa-folder"></i>
+        <div class="chapter-info">
+          <div class="chapter-title">${ch.title}</div>
+          <div class="chapter-count">${ch.video_count||0} bài học</div>
         </div>
       </div>
     </div>`).join('')
 }
 
-async function selectChapter(chapterId, el, event) {
-  event.stopPropagation()
-  document.querySelectorAll('.chapter-item').forEach(e => e.classList.remove('active'))
+async function selectChapter(chapterId, el, e) {
+  e.stopPropagation()
+  document.querySelectorAll('.chapter-item').forEach(x => x.classList.remove('active'))
   el.classList.add('active')
-  state.currentChapter = state.chapters.find(c => c.id === chapterId)
+  S.currentChapter = S.chapters.find(c => c.id === chapterId)
+  setBreadcrumb()
+  showChapterLoading()
   try {
-    await loadVideos(chapterId)
-    renderVideosList()
-  } catch (err) {
-    console.error(err)
-  }
+    S.videos = await apiGet(`/api/chapters/${chapterId}/videos`)
+    renderVideoList()
+  } catch { showError('Lỗi tải danh sách video') }
+}
+
+function setBreadcrumb() {
+  const bc = document.getElementById('breadcrumb')
+  if (!bc) return
+  const parts = []
+  if (S.currentCourse) parts.push(S.currentCourse.title)
+  if (S.currentChapter) parts.push(S.currentChapter.title)
+  bc.innerHTML = `
+    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px;flex-shrink:0" onclick="showWelcome()" style="cursor:pointer"></i>
+    ${parts.map((p, i) => `<span class="sep">/</span><span class="${i===parts.length-1?'current':''}' style='cursor:${i<parts.length-1?'pointer':'default'};color:${i<parts.length-1?'var(--text-muted)':'var(--text-primary)'}">${p}</span>`).join('')}`
+}
+
+function showWelcome() {
+  document.getElementById('main-content').innerHTML = buildWelcome()
+  document.getElementById('breadcrumb').innerHTML = `<i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i><span class="sep">/</span><span class="current">Khóa học</span>`
 }
 
 function showCourseOverview() {
-  const course = state.currentCourse
-  if (!course) return
+  const c = S.currentCourse
+  if (!c) return
   document.getElementById('main-content').innerHTML = `
-  <div class="fade-in max-w-4xl mx-auto">
-    <div class="glass rounded-2xl p-6 mb-6">
-      <div class="flex items-start gap-4">
-        <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-2xl flex-shrink-0" style="background: linear-gradient(135deg, #6366f130, #8b5cf620);">
-          🎓
-        </div>
-        <div class="flex-1">
-          <h2 class="text-2xl font-bold text-white mb-2">${course.title}</h2>
-          <p class="text-slate-400">${course.description || 'Không có mô tả'}</p>
-          <div class="flex gap-4 mt-3">
-            <span class="tag px-3 py-1 rounded-full text-xs"><i class="fas fa-list mr-1"></i>${course.chapter_count || 0} chương</span>
-            <span class="tag px-3 py-1 rounded-full text-xs"><i class="fas fa-play mr-1"></i>${course.video_count || 0} video</span>
-          </div>
-        </div>
+  <div class="fade-in" style="max-width:800px;margin:0 auto">
+    <div class="course-hero">
+      <span class="course-hero-emoji">🎓</span>
+      <h2>${c.title}</h2>
+      <p>${c.description || 'Không có mô tả cho khóa học này.'}</p>
+      <div class="course-hero-stats">
+        <span class="stat-badge"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
+        <span class="stat-badge"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
       </div>
     </div>
-    <p class="text-slate-500 text-sm text-center py-8"><i class="fas fa-hand-pointer mr-2"></i>Chọn một chương từ sidebar để xem danh sách video</p>
+    <div class="card" style="padding:20px">
+      <p style="font-size:14px;color:var(--text-muted);text-align:center;padding:20px 0">
+        <i class="fas fa-hand-point-left" style="margin-right:8px;color:var(--primary)"></i>
+        Chọn một chương từ menu bên trái để xem danh sách bài học
+      </p>
+    </div>
+  </div>`
+  document.getElementById('breadcrumb').innerHTML = `
+    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i>
+    <span class="sep">/</span>
+    <span class="current">${c.title}</span>`
+}
+
+function showChapterLoading() {
+  document.getElementById('main-content').innerHTML = `
+  <div class="loading-screen"><div class="spinner spinner-lg"></div><p>Đang tải bài học...</p></div>`
+}
+
+function showError(msg) {
+  document.getElementById('main-content').innerHTML = `
+  <div class="empty-state">
+    <i class="fas fa-exclamation-triangle empty-icon" style="color:var(--danger)"></i>
+    <h3>${msg}</h3>
   </div>`
 }
 
-function renderVideosList() {
-  const chapter = state.currentChapter
-  const videos = state.videos
+function renderVideoList() {
+  const ch = S.currentChapter
+  const videos = S.videos
+  document.getElementById('breadcrumb').innerHTML = `
+    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i>
+    <span class="sep">/</span>
+    <span style="color:var(--text-muted);cursor:pointer;font-size:13px" onclick="showCourseOverview()">${S.currentCourse?.title}</span>
+    <span class="sep">/</span>
+    <span class="current">${ch?.title}</span>`
+
   document.getElementById('main-content').innerHTML = `
-  <div class="fade-in max-w-4xl mx-auto">
-    <div class="mb-6">
-      <div class="flex items-center gap-3 mb-1">
-        <button onclick="showCourseOverview()" class="text-slate-400 hover:text-white transition">
-          <i class="fas fa-arrow-left"></i>
-        </button>
-        <h2 class="text-xl font-bold text-white">${chapter?.title || ''}</h2>
+  <div class="fade-in" style="max-width:800px;margin:0 auto">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:22px">
+      <button class="icon-btn" onclick="showCourseOverview()"><i class="fas fa-arrow-left"></i></button>
+      <div>
+        <h2 style="font-size:18px;color:var(--text-primary)">${ch?.title}</h2>
+        <p style="font-size:13px;color:var(--text-muted);margin-top:2px">${videos.length} bài học trong chương này</p>
       </div>
-      <p class="text-slate-500 text-sm ml-8">${videos.length} video trong chương này</p>
     </div>
-    ${videos.length === 0 ? `
-      <div class="text-center py-16 text-slate-500">
-        <i class="fas fa-video-slash text-4xl mb-3 opacity-30"></i>
-        <p>Chưa có video trong chương này</p>
-      </div>` : `
-    <div class="space-y-3" id="video-list">
-      ${videos.map((v, i) => `
-        <div class="video-card glass rounded-xl p-4 cursor-pointer transition flex items-center gap-4" 
-             onclick="watchVideo(${v.id}, '${v.drive_file_id}', \`${v.title}\`, ${v.chapter_id})">
-          <div class="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 relative" 
-               style="background: linear-gradient(135deg, #6366f140, #8b5cf620);">
-            ${v.watched ? '<i class="fas fa-check-circle text-green-400 text-xl"></i>' : '<i class="fas fa-play-circle text-indigo-400 text-xl"></i>'}
-          </div>
-          <div class="flex-1 min-w-0">
-            <h3 class="text-white font-medium truncate">${v.title}</h3>
-            <div class="flex items-center gap-3 mt-1">
-              ${v.duration ? `<span class="text-xs text-slate-500"><i class="fas fa-clock mr-1"></i>${v.duration}</span>` : ''}
-              ${v.watched ? '<span class="text-xs text-green-500"><i class="fas fa-check mr-1"></i>Đã xem</span>' : '<span class="text-xs text-slate-500">Chưa xem</span>'}
-            </div>
-          </div>
-          <div class="flex-shrink-0">
-            <div class="w-10 h-10 rounded-full flex items-center justify-center bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30 transition">
-              <i class="fas fa-play text-sm ml-0.5"></i>
-            </div>
-          </div>
-        </div>`).join('')}
-    </div>`}
+    ${videos.length === 0
+      ? `<div class="empty-state"><span class="empty-icon">🎬</span><h3>Chưa có bài học</h3><p>Chương này chưa có video nào</p></div>`
+      : `<div class="video-grid">${videos.map((v, i) => buildVideoCard(v, i)).join('')}</div>`
+    }
   </div>`
 }
 
-function watchVideo(videoId, driveFileId, title, chapterId) {
-  state.currentVideo = { id: videoId, drive_file_id: driveFileId, title, chapter_id: chapterId }
-  navigate(`/watch/${videoId}`)
+function buildVideoCard(v, i) {
+  const watched = v.watched
+  return `
+  <div class="video-card${watched ? ' watched' : ''}" onclick="watchVideo(${v.id}, \`${escHtml(v.title)}\`, ${v.chapter_id})">
+    <div class="${watched ? 'video-thumb-watched video-thumb-num' : 'video-thumb-num'}">
+      ${watched ? '<i class="fas fa-check"></i>' : `${i+1}`}
+    </div>
+    <div class="video-info">
+      <div class="video-title">${v.title}</div>
+      <div class="video-meta">
+        ${v.duration ? `<span class="video-duration"><i class="fas fa-clock"></i>${v.duration}</span>` : ''}
+        <span class="video-status ${watched ? 'watched' : 'unwatched'}">
+          ${watched ? '<i class="fas fa-check-circle"></i> Đã xem' : '<i class="far fa-circle"></i> Chưa xem'}
+        </span>
+      </div>
+    </div>
+    <div class="play-btn"><i class="fas fa-play"></i></div>
+  </div>`
 }
 
-// ─── WATCH PAGE ───────────────────────────────────────
-async function renderWatchPage() {
-  const v = state.currentVideo
-  if (!v) { navigate('/'); return }
+function watchVideo(videoId, title, chapterId) {
+  S.currentVideo = { id: videoId, title, chapter_id: chapterId }
+  go(`/watch/${videoId}`)
+}
+
+// ═══════════════════════════════════════════════════
+//  WATCH PAGE — Secure Video Player
+// ═══════════════════════════════════════════════════
+async function renderWatch() {
+  const v = S.currentVideo
+  if (!v) { go('/'); return }
+
+  const isWatched = S.videos?.find(x => x.id === v.id)?.watched
 
   document.getElementById('app').innerHTML = `
-  <div class="min-h-screen flex flex-col bg-slate-950">
-    <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center gap-4">
-      <button onclick="navigate('/')" class="text-slate-400 hover:text-white transition flex items-center gap-2">
-        <i class="fas fa-arrow-left"></i><span class="hidden sm:inline text-sm">Quay lại</span>
+  <div class="watch-layout">
+    <header class="watch-topbar">
+      <button class="btn btn-ghost btn-sm" onclick="goBackFromWatch()" title="Quay lại">
+        <i class="fas fa-arrow-left"></i>
+        <span style="display:none" class="back-label"> Quay lại</span>
       </button>
-      <h1 class="text-white font-medium flex-1 truncate text-sm sm:text-base">${v.title}</h1>
-      <button onclick="logout()" class="text-slate-400 hover:text-red-400 transition text-sm">
-        <i class="fas fa-sign-out-alt"></i>
-      </button>
+      <div style="flex:1;min-width:0;margin:0 10px">
+        <div style="font-size:14px;font-weight:600;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(v.title)}</div>
+        ${S.currentCourse ? `<div style="font-size:11px;color:var(--text-muted);margin-top:1px">${escHtml(S.currentCourse.title)}${S.currentChapter ? ' <span style="opacity:.4">·</span> ' + escHtml(S.currentChapter.title) : ''}</div>` : ''}
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button class="btn btn-ghost btn-sm" onclick="togglePlaylist()" title="Danh sách bài">
+          <i class="fas fa-list-ul"></i>
+        </button>
+        <button class="btn btn-ghost btn-sm" onclick="logout()" title="Đăng xuất">
+          <i class="fas fa-sign-out-alt"></i>
+        </button>
+      </div>
     </header>
-    <div class="flex flex-col lg:flex-row flex-1 overflow-hidden">
-      <div class="flex-1 flex flex-col bg-black">
-        <div class="relative w-full" style="padding-top: 56.25%;">
-          <iframe 
-            src="https://drive.google.com/file/d/${v.drive_file_id}/preview"
-            class="absolute inset-0 w-full h-full"
-            allow="autoplay"
-            allowfullscreen>
+
+    <div class="watch-body">
+      <div class="watch-player-wrap">
+        <div class="player-container" id="player-container">
+          <!-- Loading overlay -->
+          <div id="player-loading" style="position:absolute;inset:0;background:#020811;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:10;transition:opacity .4s">
+            <div style="width:52px;height:52px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#6366f1);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(79,142,247,.35)">
+              <i class="fas fa-graduation-cap" style="color:#fff;font-size:22px"></i>
+            </div>
+            <div class="spinner spinner-lg"></div>
+            <p id="player-status" style="font-size:13px;color:#475569;text-align:center">Đang khởi tạo video...</p>
+          </div>
+          <!-- Secure iframe - no direct Drive ID exposed -->
+          <iframe id="video-iframe" src="" allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowfullscreen
+            style="position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 0.5s;border:none"
+            onload="onIframeLoad()">
           </iframe>
+          <!-- Security shield: block right-click/drag/inspect on video area -->
+          <div id="player-shield"
+            style="position:absolute;inset:0;z-index:6;cursor:default;pointer-events:none"
+            oncontextmenu="return false"
+            ondragstart="return false">
+          </div>
         </div>
-        <div class="p-4 bg-slate-900 flex-1">
-          <h2 class="text-white text-lg font-semibold mb-2">${v.title}</h2>
-          <div class="flex items-center gap-3">
-            <button onclick="markWatched(${v.id})" id="watched-btn"
-              class="flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 text-slate-400 hover:text-green-400 hover:bg-green-500/10 transition text-sm">
-              <i class="fas fa-check-circle"></i><span>Đánh dấu đã xem</span>
+
+        <div class="player-info">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
+            <h2 style="font-size:16px;font-weight:700;color:var(--text-primary);line-height:1.4;flex:1">${escHtml(v.title)}</h2>
+            ${isWatched
+              ? `<div style="display:flex;align-items:center;gap:6px;background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.2);padding:5px 12px;border-radius:20px;flex-shrink:0">
+                  <i class="fas fa-check-circle" style="color:var(--success);font-size:12px"></i>
+                  <span style="font-size:11px;color:var(--success);font-weight:600">Đã xem</span>
+                </div>`
+              : ''
+            }
+          </div>
+
+          <div class="watch-actions">
+            <button class="btn btn-secondary btn-sm ${isWatched ? 'hidden' : ''}" id="watched-btn" onclick="markWatched(${v.id})">
+              <i class="fas fa-check"></i> Đánh dấu đã xem
             </button>
-            <a href="https://drive.google.com/file/d/${v.drive_file_id}/view" target="_blank"
-              class="flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 text-slate-400 hover:text-indigo-400 hover:bg-indigo-500/10 transition text-sm">
-              <i class="fas fa-external-link-alt"></i><span>Mở trên Drive</span>
-            </a>
+            <button class="btn btn-ghost btn-sm" onclick="togglePlaylist()">
+              <i class="fas fa-list-ul"></i> Danh sách bài
+            </button>
+          </div>
+
+          <div id="watched-note" class="progress-section ${isWatched ? '' : 'hidden'}">
+            <div class="progress-icon"><i class="fas fa-check-circle"></i></div>
+            <div>
+              <div style="font-size:13px;font-weight:600;color:var(--success)">Hoàn thành bài học!</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Bạn đã xem xong bài học này</div>
+            </div>
           </div>
         </div>
       </div>
-      <div class="lg:w-80 bg-slate-900 border-l border-slate-800 overflow-y-auto" id="playlist-panel">
-        <div class="p-4 border-b border-slate-800">
-          <h3 class="text-white font-medium">Danh sách video</h3>
+
+      <div class="playlist-sidebar" id="playlist-sidebar">
+        <div class="playlist-header">
+          <h3><i class="fas fa-list-ul" style="color:var(--primary);margin-right:7px;font-size:12px"></i>Danh sách bài</h3>
+          <span class="playlist-count" id="playlist-count">...</span>
         </div>
-        <div class="p-3" id="playlist-items">
-          <div class="text-slate-500 text-sm text-center py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Đang tải...</div>
+        <div class="playlist-items" id="playlist-items">
+          <div class="loading-screen" style="padding:30px"><div class="spinner"></div></div>
         </div>
       </div>
     </div>
   </div>`
 
+  // Block context menu on the watch page
+  document.addEventListener('contextmenu', blockCtx)
+
+  // Load video via secure token (Drive ID never exposed to frontend)
+  loadSecureVideo(v.id)
+
   // Load playlist
-  if (v.chapter_id) {
-    try {
-      const videos = await apiGet(`/api/chapters/${v.chapter_id}/videos`)
-      document.getElementById('playlist-items').innerHTML = videos.map(vid => `
-        <div class="flex items-center gap-3 p-2 rounded-lg cursor-pointer transition ${vid.id === v.id ? 'bg-indigo-500/20 border border-indigo-500/30' : 'hover:bg-slate-800'}"
-             onclick="switchVideo(${vid.id}, '${vid.drive_file_id}', \`${vid.title}\`, ${vid.chapter_id})">
-          <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${vid.id === v.id ? 'bg-indigo-500' : 'bg-slate-700'}">
-            ${vid.id === v.id ? '<i class="fas fa-play text-white text-xs"></i>' : (vid.watched ? '<i class="fas fa-check text-green-400 text-xs"></i>' : '<i class="fas fa-play text-slate-400 text-xs"></i>')}
-          </div>
-          <div class="flex-1 min-w-0">
-            <p class="text-sm ${vid.id === v.id ? 'text-white font-medium' : 'text-slate-300'} truncate">${vid.title}</p>
-            ${vid.duration ? `<p class="text-xs text-slate-500">${vid.duration}</p>` : ''}
-          </div>
-        </div>`).join('')
-    } catch (err) { console.error(err) }
+  if (v.chapter_id) loadPlaylist(v.chapter_id)
+}
+
+function goBackFromWatch() {
+  cleanupWatch()
+  go('/')
+}
+
+// Cleanup khi rời trang watch
+function cleanupWatch() {
+  document.removeEventListener('contextmenu', blockCtx)
+}
+
+function blockCtx(e) {
+  const iframe = document.getElementById('video-iframe')
+  if (iframe) e.preventDefault()
+}
+
+async function loadSecureVideo(videoId) {
+  const statusEl = document.getElementById('player-status')
+  try {
+    if (statusEl) statusEl.textContent = 'Đang xác thực...'
+    // Get secure token from backend — Drive file ID never sent to client
+    const data = await apiGet(`/api/video/${videoId}/token`)
+    if (!data.token) throw new Error('No token')
+    if (statusEl) statusEl.textContent = 'Đang kết nối đến video...'
+    const iframe = document.getElementById('video-iframe')
+    if (iframe) iframe.src = `/api/video/embed/${data.token}`
+  } catch (err) {
+    const loading = document.getElementById('player-loading')
+    if (loading) loading.innerHTML = `
+      <div style="width:52px;height:52px;border-radius:14px;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.2);display:flex;align-items:center;justify-content:center;margin-bottom:4px">
+        <i class="fas fa-exclamation-circle" style="color:var(--danger);font-size:22px"></i>
+      </div>
+      <p style="font-size:14px;font-weight:600;color:var(--text-primary)">Không thể tải video</p>
+      <p style="font-size:12px;color:var(--text-muted);text-align:center;max-width:260px;line-height:1.6">
+        ${err.response?.status === 404 ? 'Video không tồn tại hoặc đã bị xóa.' : 'Đã có lỗi xảy ra. Vui lòng thử lại.'}
+      </p>
+      <button class="btn btn-primary btn-sm" onclick="loadSecureVideo(${videoId})" style="margin-top:4px">
+        <i class="fas fa-redo"></i> Thử lại
+      </button>`
   }
 }
 
-function switchVideo(id, driveId, title, chapterId) {
-  state.currentVideo = { id, drive_file_id: driveId, title, chapter_id: chapterId }
-  renderWatchPage()
-  window.history.pushState({}, '', `/watch/${id}`)
+function onIframeLoad() {
+  // The embed page itself handles the loading UI
+  // Here we just fade in the iframe container
+  const loading = document.getElementById('player-loading')
+  const iframe = document.getElementById('video-iframe')
+  if (iframe) iframe.style.opacity = '1'
+  // Hide outer loading overlay after a short delay to let inner page settle
+  if (loading) {
+    setTimeout(() => {
+      loading.style.opacity = '0'
+      setTimeout(() => { loading.style.display = 'none' }, 400)
+    }, 800)
+  }
 }
 
 async function markWatched(videoId) {
   try {
     await apiPost(`/api/videos/${videoId}/watched`, {})
     const btn = document.getElementById('watched-btn')
-    if (btn) {
-      btn.innerHTML = '<i class="fas fa-check-circle text-green-400"></i><span class="text-green-400">Đã xem</span>'
-      btn.disabled = true
-    }
-  } catch (err) { console.error(err) }
+    const note = document.getElementById('watched-note')
+    if (btn) { btn.classList.add('hidden') }
+    if (note) { note.classList.remove('hidden') }
+    // Update video card in list if we go back
+    const v = S.videos.find(x => x.id === videoId)
+    if (v) v.watched = 1
+    toast('Đã đánh dấu hoàn thành bài học!', 'success')
+  } catch { toast('Không thể lưu tiến độ', 'error') }
 }
 
-// ─── ADMIN PAGE ───────────────────────────────────────
-function renderAdminPage() {
-  if (state.user?.role !== 'admin') { navigate('/'); return }
+async function loadPlaylist(chapterId) {
+  try {
+    const videos = await apiGet(`/api/chapters/${chapterId}/videos`)
+    const container = document.getElementById('playlist-items')
+    const countEl = document.getElementById('playlist-count')
+    if (countEl) countEl.textContent = `${videos.length} bài`
+    if (!container) return
+    container.innerHTML = videos.map((v, i) => `
+      <div class="playlist-item${v.id === S.currentVideo?.id ? ' active' : ''}"
+           onclick="switchVideo(${v.id},\`${escHtml(v.title)}\`,${v.chapter_id})">
+        <div class="playlist-idx">
+          ${v.id === S.currentVideo?.id
+            ? '<i class="fas fa-play" style="font-size:9px"></i>'
+            : v.watched ? '<i class="fas fa-check" style="font-size:9px;color:var(--success)"></i>' : i+1}
+        </div>
+        <div class="playlist-item-info">
+          <div class="playlist-item-title">${v.title}</div>
+          ${v.duration ? `<div class="playlist-item-duration"><i class="fas fa-clock" style="font-size:10px;margin-right:3px"></i>${v.duration}</div>` : ''}
+        </div>
+      </div>`).join('')
+  } catch {}
+}
+
+function switchVideo(id, title, chapterId) {
+  cleanupWatch()
+  S.currentVideo = { id, title, chapter_id: chapterId }
+  window.history.pushState({}, '', `/watch/${id}`)
+  renderWatch()
+}
+
+function togglePlaylist() {
+  document.getElementById('playlist-sidebar')?.classList.toggle('open')
+}
+
+// ═══════════════════════════════════════════════════
+//  ADMIN
+// ═══════════════════════════════════════════════════
+function renderAdmin() {
+  if (S.user?.role !== 'admin') { go('/'); return }
   document.getElementById('app').innerHTML = `
-  <div class="flex h-screen overflow-hidden">
-    <aside class="w-56 bg-slate-900 border-r border-slate-800 flex flex-col">
-      <div class="p-4 border-b border-slate-800">
-        <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-lg flex items-center justify-center" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-            <i class="fas fa-cog text-white text-sm"></i>
-          </div>
-          <span class="font-bold text-white">Quản trị</span>
+  <div class="admin-layout">
+    <aside class="admin-sidebar">
+      <div class="sidebar-logo" style="padding:16px">
+        <div class="sidebar-logo-icon"><i class="fas fa-cog"></i></div>
+        <div class="sidebar-logo-text">
+          <div class="brand">Quản trị</div>
+          <div class="tagline">EduDrive Admin</div>
         </div>
       </div>
-      <nav class="flex-1 p-3 space-y-1">
-        <button onclick="showAdminTab('courses')" id="tab-courses"
-          class="admin-tab w-full text-left px-3 py-2.5 rounded-lg text-white bg-indigo-500/20 flex items-center gap-2 text-sm">
-          <i class="fas fa-graduation-cap text-indigo-400"></i> Khóa học
+      <nav class="admin-nav">
+        <button class="admin-nav-item active" id="anav-courses" onclick="adminTab('courses',this)">
+          <i class="fas fa-graduation-cap"></i> Khóa học
         </button>
-        <button onclick="showAdminTab('users')" id="tab-users"
-          class="admin-tab w-full text-left px-3 py-2.5 rounded-lg text-slate-400 hover:bg-slate-800 flex items-center gap-2 text-sm transition">
+        <button class="admin-nav-item" id="anav-users" onclick="adminTab('users',this)">
           <i class="fas fa-users"></i> Người dùng
         </button>
-        <button onclick="showAdminTab('import')" id="tab-import"
-          class="admin-tab w-full text-left px-3 py-2.5 rounded-lg text-slate-400 hover:bg-slate-800 flex items-center gap-2 text-sm transition">
+        <button class="admin-nav-item" id="anav-import" onclick="adminTab('import',this)">
           <i class="fas fa-file-import"></i> Import
         </button>
       </nav>
-      <div class="p-4 border-t border-slate-800">
-        <button onclick="navigate('/')" class="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white transition text-sm">
-          <i class="fas fa-arrow-left"></i> Về trang chính
+      <div style="padding:12px;border-top:1px solid var(--border-subtle);margin-top:auto">
+        <button class="admin-nav-item w-full" onclick="go('/')">
+          <i class="fas fa-arrow-left"></i> Về trang học
         </button>
       </div>
     </aside>
-    <div class="flex-1 flex flex-col overflow-hidden">
-      <header class="bg-slate-900 border-b border-slate-800 px-6 py-4">
-        <h1 class="text-white font-semibold text-lg" id="admin-title">Quản lý Khóa học</h1>
+
+    <div class="admin-content-wrap">
+      <header class="admin-topbar">
+        <h1 id="admin-page-title">Quản lý Khóa học</h1>
+        <div id="admin-topbar-action"></div>
       </header>
-      <main class="flex-1 overflow-y-auto p-6" id="admin-content">
-        <div class="text-center py-10 text-slate-500"><i class="fas fa-spinner fa-spin text-2xl"></i></div>
+      <main class="admin-content" id="admin-content">
+        <div class="loading-screen"><div class="spinner spinner-lg"></div></div>
       </main>
     </div>
   </div>`
-  showAdminTab('courses')
+  adminTab('courses', document.getElementById('anav-courses'))
 }
 
-function showAdminTab(tab) {
-  document.querySelectorAll('.admin-tab').forEach(el => {
-    el.classList.remove('bg-indigo-500/20', 'text-white')
-    el.classList.add('text-slate-400', 'hover:bg-slate-800')
-  })
-  const activeTab = document.getElementById(`tab-${tab}`)
-  if (activeTab) {
-    activeTab.classList.add('bg-indigo-500/20', 'text-white')
-    activeTab.classList.remove('text-slate-400', 'hover:bg-slate-800')
-  }
-  if (tab === 'courses') { document.getElementById('admin-title').textContent = 'Quản lý Khóa học'; loadAdminCourses() }
-  if (tab === 'users') { document.getElementById('admin-title').textContent = 'Quản lý Người dùng'; loadAdminUsers() }
-  if (tab === 'import') { document.getElementById('admin-title').textContent = 'Import Dữ liệu'; showImportTab() }
+function adminTab(tab, btn) {
+  document.querySelectorAll('.admin-nav-item').forEach(el => el.classList.remove('active'))
+  btn.classList.add('active')
+  const titles = { courses: 'Quản lý Khóa học', users: 'Quản lý Người dùng', import: 'Import Dữ liệu' }
+  document.getElementById('admin-page-title').textContent = titles[tab]
+  if (tab === 'courses') loadAdminCourses()
+  if (tab === 'users') loadAdminUsers()
+  if (tab === 'import') renderImport()
 }
 
-// ─── Admin: Courses ───────────────────────────────────
+// ── Admin: Courses ─────────────────────────────────
 async function loadAdminCourses() {
   const content = document.getElementById('admin-content')
-  content.innerHTML = `<div class="text-center py-10 text-slate-500"><i class="fas fa-spinner fa-spin text-2xl"></i></div>`
+  const action = document.getElementById('admin-topbar-action')
+  action.innerHTML = `<button class="btn btn-primary btn-sm" onclick="modalCourse()"><i class="fas fa-plus"></i> Thêm khóa học</button>`
+  content.innerHTML = `<div class="loading-screen"><div class="spinner spinner-lg"></div></div>`
   try {
     const courses = await apiGet('/api/courses')
-    state.courses = courses
-    content.innerHTML = `
-    <div class="max-w-5xl mx-auto">
-      <div class="flex items-center justify-between mb-6">
-        <p class="text-slate-400 text-sm">${courses.length} khóa học</p>
-        <button onclick="showCourseModal()" class="btn-primary px-4 py-2 rounded-xl text-white text-sm flex items-center gap-2">
-          <i class="fas fa-plus"></i> Thêm khóa học
-        </button>
-      </div>
-      <div class="space-y-4" id="courses-admin-list">
-        ${courses.map(c => renderAdminCourseCard(c)).join('')}
-        ${courses.length === 0 ? '<div class="text-center py-12 text-slate-500"><i class="fas fa-graduation-cap text-4xl mb-3 block opacity-30"></i><p>Chưa có khóa học nào</p></div>' : ''}
-      </div>
-    </div>`
+    S.courses = courses
+    if (!courses.length) {
+      content.innerHTML = `<div class="empty-state"><span class="empty-icon">🎓</span><h3>Chưa có khóa học</h3><p>Nhấn "Thêm khóa học" để bắt đầu</p></div>`
+      return
+    }
+    content.innerHTML = `<div style="max-width:900px;margin:0 auto"><p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">${courses.length} khóa học</p>${courses.map(c => buildAdminCourseCard(c)).join('')}</div>`
   } catch (err) {
-    content.innerHTML = `<div class="text-center py-10 text-red-400">Lỗi tải dữ liệu: ${err.message}</div>`
+    content.innerHTML = `<div class="empty-state"><span class="empty-icon">⚠️</span><h3>Lỗi tải dữ liệu</h3></div>`
   }
 }
 
-function renderAdminCourseCard(c) {
+function buildAdminCourseCard(c) {
   return `
-  <div class="glass rounded-xl overflow-hidden" id="course-card-${c.id}">
-    <div class="p-4 flex items-center gap-4">
-      <div class="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style="background: linear-gradient(135deg, #6366f120, #8b5cf610);">
-        🎓
+  <div class="admin-course-card" id="acc-${c.id}">
+    <div class="admin-course-header">
+      <div class="admin-course-icon">🎓</div>
+      <div class="admin-course-info">
+        <div class="admin-course-title">${c.title}</div>
+        <div class="admin-course-meta">${c.chapter_count||0} chương · ${c.video_count||0} bài học</div>
       </div>
-      <div class="flex-1">
-        <h3 class="text-white font-semibold">${c.title}</h3>
-        <p class="text-slate-500 text-sm">${c.chapter_count || 0} chương · ${c.video_count || 0} video</p>
-      </div>
-      <div class="flex gap-2">
-        <button onclick="toggleChaptersAdmin(${c.id})" class="px-3 py-1.5 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 text-sm transition">
-          <i class="fas fa-list mr-1"></i>Chương
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+        <button class="btn btn-secondary btn-xs" onclick="toggleAdminChapters(${c.id})">
+          <i class="fas fa-list"></i> Chương
         </button>
-        <button onclick="showCourseModal(${c.id})" class="px-3 py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 text-sm transition">
+        <button class="btn btn-xs" style="background:rgba(99,102,241,0.1);color:var(--text-accent);border:1px solid rgba(99,102,241,0.2)" onclick="modalCourse(${c.id})">
           <i class="fas fa-edit"></i>
         </button>
-        <button onclick="deleteCourse(${c.id})" class="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 hover:bg-red-500/30 text-sm transition">
+        <button class="btn btn-danger btn-xs" onclick="deleteCourse(${c.id})">
           <i class="fas fa-trash"></i>
         </button>
       </div>
     </div>
-    <div class="hidden border-t border-slate-700" id="chapters-admin-${c.id}">
-      <div class="p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h4 class="text-slate-300 text-sm font-medium">Danh sách chương</h4>
-          <button onclick="showChapterModal(${c.id})" class="text-xs px-2 py-1 rounded-lg bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30">
-            <i class="fas fa-plus mr-1"></i>Thêm chương
-          </button>
-        </div>
-        <div id="chapters-admin-list-${c.id}" class="space-y-2">
-          <div class="text-slate-500 text-xs text-center py-2"><i class="fas fa-spinner fa-spin mr-1"></i>Đang tải...</div>
-        </div>
+    <div class="admin-chapter-section hidden" id="acs-${c.id}">
+      <div class="admin-chapter-header">
+        <span class="admin-chapter-title">Danh sách chương</span>
+        <button class="btn btn-xs" style="background:rgba(16,185,129,0.1);color:#6ee7b7;border:1px solid rgba(16,185,129,0.2)" onclick="modalChapter(${c.id})">
+          <i class="fas fa-plus"></i> Thêm chương
+        </button>
       </div>
+      <div id="acl-${c.id}"><div style="padding:12px 16px"><div class="spinner" style="width:14px;height:14px;border-width:2px"></div></div></div>
     </div>
   </div>`
 }
 
-async function toggleChaptersAdmin(courseId) {
-  const container = document.getElementById(`chapters-admin-${courseId}`)
-  if (container.classList.contains('hidden')) {
-    container.classList.remove('hidden')
-    const listEl = document.getElementById(`chapters-admin-list-${courseId}`)
+async function toggleAdminChapters(courseId) {
+  const section = document.getElementById(`acs-${courseId}`)
+  if (section.classList.contains('hidden')) {
+    section.classList.remove('hidden')
     try {
       const chapters = await apiGet(`/api/courses/${courseId}/chapters`)
-      listEl.innerHTML = chapters.map(ch => `
-        <div class="flex items-center gap-3 p-3 rounded-lg bg-slate-800">
-          <i class="fas fa-folder text-yellow-500 text-sm flex-shrink-0"></i>
-          <div class="flex-1 min-w-0">
-            <p class="text-slate-300 text-sm font-medium truncate">${ch.title}</p>
-            <p class="text-xs text-slate-500">${ch.video_count || 0} video</p>
+      const listEl = document.getElementById(`acl-${courseId}`)
+      listEl.innerHTML = chapters.length ? chapters.map(ch => `
+        <div class="chapter-row" id="chr-${ch.id}">
+          <i class="fas fa-folder"></i>
+          <div class="chapter-row-info">
+            <div class="chapter-row-title">${ch.title}</div>
+            <div class="chapter-row-count">${ch.video_count||0} video</div>
           </div>
-          <div class="flex gap-1.5">
-            <button onclick="toggleVideosAdmin(${ch.id}, this)" class="text-xs px-2 py-1 rounded-lg bg-slate-700 text-slate-400 hover:text-white">
-              <i class="fas fa-video mr-1"></i>Video
+          <div style="display:flex;gap:4px;margin-left:auto;flex-shrink:0">
+            <button class="btn btn-xs" style="background:rgba(6,182,212,0.1);color:#67e8f9;border:1px solid rgba(6,182,212,0.2)" onclick="toggleAdminVideos(${ch.id})">
+              <i class="fas fa-video"></i>
             </button>
-            <button onclick="showVideoModal(${ch.id})" class="text-xs px-2 py-1 rounded-lg bg-green-500/20 text-green-400 hover:bg-green-500/30">
+            <button class="btn btn-xs" style="background:rgba(16,185,129,0.1);color:#6ee7b7;border:1px solid rgba(16,185,129,0.2)" onclick="modalVideo(${ch.id})">
               <i class="fas fa-plus"></i>
             </button>
-            <button onclick="showChapterModal(${courseId}, ${ch.id})" class="text-xs px-2 py-1 rounded-lg bg-indigo-500/20 text-indigo-400">
+            <button class="btn btn-xs" style="background:rgba(99,102,241,0.1);color:var(--text-accent);border:1px solid rgba(99,102,241,0.2)" onclick="modalChapter(${courseId},${ch.id})">
               <i class="fas fa-edit"></i>
             </button>
-            <button onclick="deleteChapter(${ch.id}, ${courseId})" class="text-xs px-2 py-1 rounded-lg bg-red-500/20 text-red-400">
+            <button class="btn btn-danger btn-xs" onclick="deleteChapter(${ch.id},${courseId})">
               <i class="fas fa-trash"></i>
             </button>
           </div>
         </div>
-        <div class="hidden pl-4" id="videos-admin-${ch.id}"></div>`).join('') 
-        || '<p class="text-slate-500 text-xs text-center py-3">Chưa có chương</p>'
-    } catch (err) {
-      listEl.innerHTML = `<p class="text-red-400 text-xs">Lỗi tải dữ liệu</p>`
-    }
-  } else {
-    container.classList.add('hidden')
-  }
+        <div class="hidden" id="avl-${ch.id}"></div>`).join('')
+        : '<p style="font-size:12px;color:var(--text-muted);padding:12px 16px">Chưa có chương nào</p>'
+    } catch { document.getElementById(`acl-${courseId}`).innerHTML = '<p style="font-size:12px;color:var(--danger);padding:12px">Lỗi tải dữ liệu</p>' }
+  } else { section.classList.add('hidden') }
 }
 
-async function toggleVideosAdmin(chapterId, btn) {
-  const container = document.getElementById(`videos-admin-${chapterId}`)
+async function toggleAdminVideos(chapterId) {
+  const container = document.getElementById(`avl-${chapterId}`)
   if (container.classList.contains('hidden')) {
     container.classList.remove('hidden')
-    container.innerHTML = `<div class="text-slate-500 text-xs py-2"><i class="fas fa-spinner fa-spin mr-1"></i>Đang tải...</div>`
+    container.innerHTML = `<div style="padding:8px 16px 8px 32px"><div class="spinner" style="width:14px;height:14px;border-width:2px"></div></div>`
     try {
       const videos = await apiGet(`/api/chapters/${chapterId}/videos`)
-      container.innerHTML = `<div class="space-y-1 py-2">
-        ${videos.map(v => `
-          <div class="flex items-center gap-2 p-2 rounded-lg bg-slate-700/50">
-            <i class="fas fa-play-circle text-indigo-400 text-xs flex-shrink-0"></i>
-            <div class="flex-1 min-w-0">
-              <p class="text-slate-300 text-xs truncate">${v.title}</p>
-              ${v.duration ? `<p class="text-xs text-slate-500">${v.duration}</p>` : ''}
-            </div>
-            <div class="flex gap-1">
-              <button onclick="showVideoModal(${chapterId}, ${v.id})" class="text-xs p-1 text-indigo-400 hover:text-indigo-300">
-                <i class="fas fa-edit"></i>
-              </button>
-              <button onclick="deleteVideo(${v.id}, ${chapterId})" class="text-xs p-1 text-red-400 hover:text-red-300">
-                <i class="fas fa-trash"></i>
-              </button>
-            </div>
-          </div>`).join('')}
-        ${videos.length === 0 ? '<p class="text-slate-500 text-xs text-center py-2">Chưa có video</p>' : ''}
-      </div>`
-    } catch (err) {
-      container.innerHTML = `<p class="text-red-400 text-xs">Lỗi</p>`
-    }
-  } else {
-    container.classList.add('hidden')
-  }
+      container.innerHTML = videos.length ? videos.map(v => `
+        <div class="video-row">
+          <i class="fas fa-play-circle"></i>
+          <div class="video-row-info">
+            <div class="video-row-title">${v.title}</div>
+            ${v.duration ? `<div class="video-row-duration"><i class="fas fa-clock" style="font-size:10px;margin-right:3px"></i>${v.duration}</div>` : ''}
+          </div>
+          <div style="display:flex;gap:4px;margin-left:auto;flex-shrink:0">
+            <button class="btn btn-xs" style="background:rgba(99,102,241,0.1);color:var(--text-accent);border:1px solid rgba(99,102,241,0.2)" onclick="modalVideo(${chapterId},${v.id})">
+              <i class="fas fa-edit"></i>
+            </button>
+            <button class="btn btn-danger btn-xs" onclick="deleteVideo(${v.id},${chapterId})">
+              <i class="fas fa-trash"></i>
+            </button>
+          </div>
+        </div>`).join('')
+        : '<p style="font-size:11px;color:var(--text-muted);padding:8px 16px 8px 32px">Chưa có video</p>'
+    } catch { container.innerHTML = '<p style="font-size:11px;color:var(--danger);padding:8px 16px 8px 32px">Lỗi</p>' }
+  } else { container.classList.add('hidden') }
 }
 
-// ─── Admin: Users ─────────────────────────────────────
+// ── Admin: Users ───────────────────────────────────
 async function loadAdminUsers() {
   const content = document.getElementById('admin-content')
-  content.innerHTML = `<div class="text-center py-10 text-slate-500"><i class="fas fa-spinner fa-spin text-2xl"></i></div>`
+  const action = document.getElementById('admin-topbar-action')
+  action.innerHTML = `<button class="btn btn-primary btn-sm" onclick="modalUser()"><i class="fas fa-plus"></i> Thêm người dùng</button>`
+  content.innerHTML = `<div class="loading-screen"><div class="spinner spinner-lg"></div></div>`
   try {
     const users = await apiGet('/api/users')
-    content.innerHTML = `
-    <div class="max-w-3xl mx-auto">
-      <div class="flex items-center justify-between mb-6">
-        <p class="text-slate-400 text-sm">${users.length} người dùng</p>
-        <button onclick="showUserModal()" class="btn-primary px-4 py-2 rounded-xl text-white text-sm flex items-center gap-2">
-          <i class="fas fa-plus"></i> Thêm người dùng
-        </button>
-      </div>
-      <div class="space-y-3">
-        ${users.map(u => `
-          <div class="glass rounded-xl p-4 flex items-center gap-4">
-            <div class="w-10 h-10 rounded-full flex items-center justify-center font-bold" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-              ${u.username[0].toUpperCase()}
+    content.innerHTML = `<div style="max-width:700px;margin:0 auto">
+      <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">${users.length} tài khoản</p>
+      ${users.map(u => `
+        <div class="user-list-card">
+          <div class="user-list-avatar">${u.username[0].toUpperCase()}</div>
+          <div style="flex:1;min-width:0">
+            <div class="user-list-name">${u.username}</div>
+            <div class="user-list-meta">
+              <span class="role-badge ${u.role==='admin'?'role-admin':'role-viewer'}">${u.role==='admin'?'👑 Admin':'👤 Viewer'}</span>
+              <span style="margin-left:8px">Tham gia ${new Date(u.created_at).toLocaleDateString('vi-VN')}</span>
             </div>
-            <div class="flex-1">
-              <p class="text-white font-medium">${u.username}</p>
-              <p class="text-xs text-slate-500">${u.role === 'admin' ? '👑 Admin' : '👤 Viewer'} · Tham gia ${new Date(u.created_at).toLocaleDateString('vi-VN')}</p>
-            </div>
-            <div class="flex gap-2">
-              <button onclick="showChangePasswordModal(${u.id})" class="px-3 py-1.5 text-xs rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600">
-                <i class="fas fa-key mr-1"></i>Đổi mật khẩu
-              </button>
-              ${u.id !== 1 ? `<button onclick="deleteUser(${u.id})" class="px-3 py-1.5 text-xs rounded-lg bg-red-500/20 text-red-300 hover:bg-red-500/30">
-                <i class="fas fa-trash"></i>
-              </button>` : ''}
-            </div>
-          </div>`).join('')}
-      </div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-secondary btn-xs" onclick="modalChangePwd(${u.id})">
+              <i class="fas fa-key"></i> Đổi MK
+            </button>
+            ${u.id!==1?`<button class="btn btn-danger btn-xs" onclick="deleteUser(${u.id})"><i class="fas fa-trash"></i></button>`:''}
+          </div>
+        </div>`).join('')}
     </div>`
-  } catch (err) {
-    content.innerHTML = `<div class="text-center py-10 text-red-400">Lỗi: ${err.message}</div>`
-  }
+  } catch { content.innerHTML = `<div class="empty-state"><span class="empty-icon">⚠️</span><h3>Lỗi tải dữ liệu</h3></div>` }
 }
 
-// ─── Import Tab ────────────────────────────────────────
-function showImportTab() {
-  document.getElementById('admin-content').innerHTML = `
-  <div class="max-w-3xl mx-auto space-y-6">
-    <div class="glass rounded-xl p-6">
-      <h3 class="text-white font-semibold mb-2 flex items-center gap-2"><i class="fas fa-link text-indigo-400"></i> Lấy ID từ Google Drive</h3>
-      <p class="text-slate-400 text-sm mb-4">Nhập link Google Drive để tự động lấy File ID hoặc Folder ID</p>
-      <div class="flex gap-3">
-        <input type="text" id="drive-link-input" placeholder="https://drive.google.com/file/d/..." 
-          class="flex-1 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-indigo-500">
-        <button onclick="extractDriveId()" class="btn-primary px-4 py-2.5 rounded-xl text-white text-sm">
-          <i class="fas fa-magic mr-1"></i>Lấy ID
-        </button>
+// ── Admin: Import ──────────────────────────────────
+function renderImport() {
+  const content = document.getElementById('admin-content')
+  document.getElementById('admin-topbar-action').innerHTML = ''
+  content.innerHTML = `
+  <div style="max-width:800px;margin:0 auto">
+    <div class="import-card">
+      <h3><i class="fas fa-link" style="color:var(--primary)"></i> Lấy ID từ Google Drive</h3>
+      <p>Dán link Google Drive để tự động trích xuất File ID</p>
+      <div style="display:flex;gap:8px;margin-bottom:0">
+        <input type="text" id="drive-link-inp" class="form-input-dark" style="flex:1" placeholder="https://drive.google.com/file/d/...">
+        <button class="btn btn-primary btn-sm" onclick="extractId()"><i class="fas fa-magic"></i> Lấy ID</button>
       </div>
-      <div id="drive-id-result" class="hidden mt-3 p-3 rounded-lg bg-slate-800 border border-slate-700"></div>
+      <div id="extract-result" class="hidden" style="margin-top:12px;padding:12px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--radius-sm)"></div>
     </div>
-    
-    <div class="glass rounded-xl p-6">
-      <h3 class="text-white font-semibold mb-2 flex items-center gap-2"><i class="fas fa-upload text-green-400"></i> Import hàng loạt (JSON)</h3>
-      <p class="text-slate-400 text-sm mb-4">Paste JSON danh sách video để import nhanh vào chương</p>
-      <div class="mb-3">
-        <label class="text-xs text-slate-400 mb-1 block">Định dạng JSON mẫu:</label>
-        <pre class="bg-slate-800 rounded-lg p-3 text-xs text-green-400 overflow-x-auto">[
-  {"title": "Bài 1: Giới thiệu", "drive_file_id": "FILE_ID", "duration": "10:30"},
-  {"title": "Bài 2: Cài đặt", "drive_file_id": "FILE_ID", "duration": "15:00"}
-]</pre>
-      </div>
-      <div class="mb-3">
-        <label class="text-xs text-slate-400 mb-1 block">Chọn chương đích:</label>
-        <select id="import-chapter-select" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-white text-sm focus:outline-none focus:border-indigo-500">
-          <option value="">-- Chọn chương --</option>
+
+    <div class="import-card">
+      <h3><i class="fas fa-upload" style="color:var(--success)"></i> Import video hàng loạt</h3>
+      <p>Paste JSON danh sách video để import nhanh vào một chương</p>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Định dạng JSON:</div>
+      <div class="code-block">[
+  {"title": "Bài 1: Giới thiệu", "drive_file_id": "FILE_ID_HERE", "duration": "10:30"},
+  {"title": "Bài 2: Cài đặt", "drive_file_id": "FILE_ID_HERE", "duration": "15:00"}
+]</div>
+      <div class="modal-form-group">
+        <label class="modal-label">Chọn chương đích</label>
+        <select id="imp-chapter" class="form-input-dark">
+          <option value="">-- Đang tải... --</option>
         </select>
       </div>
-      <textarea id="import-json" rows="6" placeholder='[{"title": "...", "drive_file_id": "...", "duration": "..."}]'
-        class="w-full px-4 py-3 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-indigo-500 font-mono mb-3"></textarea>
-      <button onclick="importVideos()" class="btn-primary px-4 py-2 rounded-xl text-white text-sm flex items-center gap-2">
-        <i class="fas fa-file-import"></i> Import Video
-      </button>
-      <div id="import-result" class="hidden mt-3"></div>
+      <div class="modal-form-group">
+        <label class="modal-label">Dữ liệu JSON</label>
+        <textarea id="imp-json" class="form-input-dark" rows="6" placeholder='[{"title":"...","drive_file_id":"...","duration":"..."}]'></textarea>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="importVideos()"><i class="fas fa-file-import"></i> Import</button>
+      <div id="imp-result" class="hidden" style="margin-top:12px"></div>
     </div>
-    
-    <div class="glass rounded-xl p-6">
-      <h3 class="text-white font-semibold mb-4 flex items-center gap-2"><i class="fas fa-info-circle text-blue-400"></i> Hướng dẫn lấy Drive ID</h3>
-      <div class="space-y-3 text-sm text-slate-400">
-        <div class="flex gap-3"><span class="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex-shrink-0 flex items-center justify-center text-xs font-bold">1</span><p>Mở file video trên Google Drive, nhấn chuột phải → <strong class="text-white">Chia sẻ</strong> → đặt <strong class="text-white">Bất kỳ ai có liên kết</strong></p></div>
-        <div class="flex gap-3"><span class="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex-shrink-0 flex items-center justify-center text-xs font-bold">2</span><p>Copy link, dán vào ô trên để lấy File ID tự động</p></div>
-        <div class="flex gap-3"><span class="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex-shrink-0 flex items-center justify-center text-xs font-bold">3</span><p>Link dạng: <code class="bg-slate-800 px-1 py-0.5 rounded text-green-400">drive.google.com/file/d/<strong>FILE_ID</strong>/view</code></p></div>
+
+    <div class="import-card">
+      <h3><i class="fas fa-info-circle" style="color:var(--accent2)"></i> Hướng dẫn lấy Drive File ID</h3>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-top:4px">
+        ${[
+          ['Mở file video trên Google Drive, nhấn chuột phải → <strong style="color:var(--text-primary)">Chia sẻ</strong>'],
+          ['Đặt quyền truy cập: <strong style="color:var(--text-primary)">Bất kỳ ai có liên kết</strong> → Người xem'],
+          ['Copy link → Dán vào ô phía trên → Click <strong style="color:var(--text-primary)">Lấy ID</strong>'],
+          ['Link dạng: <code style="background:var(--bg-input);padding:2px 6px;border-radius:4px;color:#86efac;font-size:11px">drive.google.com/file/d/<strong>FILE_ID</strong>/view</code>']
+        ].map(([txt], i) => `
+        <div style="display:flex;gap:12px;align-items:flex-start">
+          <div style="width:22px;height:22px;border-radius:50%;background:rgba(99,102,241,0.2);color:var(--text-accent);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0">${i+1}</div>
+          <p style="font-size:13px;line-height:1.6">${txt}</p>
+        </div>`).join('')}
       </div>
     </div>
   </div>`
 
-  // Load chapters for select
+  // Load chapters
   apiGet('/api/courses').then(courses => {
-    const promises = courses.map(c => apiGet(`/api/courses/${c.id}/chapters`).then(chs => ({ course: c, chapters: chs })))
-    Promise.all(promises).then(results => {
-      const select = document.getElementById('import-chapter-select')
-      results.forEach(({ course, chapters }) => {
-        if (chapters.length) {
-          const optgroup = document.createElement('optgroup')
-          optgroup.label = course.title
-          chapters.forEach(ch => {
-            const opt = document.createElement('option')
-            opt.value = ch.id
-            opt.textContent = ch.title
-            optgroup.appendChild(opt)
-          })
-          select.appendChild(optgroup)
-        }
+    const sel = document.getElementById('imp-chapter')
+    if (!sel) return
+    sel.innerHTML = '<option value="">-- Chọn chương --</option>'
+    Promise.all(courses.map(c => apiGet(`/api/courses/${c.id}/chapters`).then(chs => ({ c, chs }))))
+      .then(results => {
+        results.forEach(({ c, chs }) => {
+          if (chs.length) {
+            const og = document.createElement('optgroup')
+            og.label = c.title
+            chs.forEach(ch => {
+              const opt = document.createElement('option')
+              opt.value = ch.id
+              opt.textContent = ch.title
+              og.appendChild(opt)
+            })
+            sel.appendChild(og)
+          }
+        })
       })
-    })
   })
 }
 
-function extractDriveId() {
-  const link = document.getElementById('drive-link-input').value.trim()
-  const resultEl = document.getElementById('drive-id-result')
-  
-  // Extract file ID: /file/d/ID/ or ?id=ID
-  const fileMatch = link.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || link.match(/[?&]id=([a-zA-Z0-9_-]+)/)
-  // Extract folder ID: /folders/ID
-  const folderMatch = link.match(/\/folders\/([a-zA-Z0-9_-]+)/)
-  
-  if (fileMatch) {
-    resultEl.innerHTML = `
-      <p class="text-xs text-slate-400 mb-1">File ID:</p>
-      <div class="flex items-center gap-2">
-        <code class="text-green-400 text-sm flex-1 break-all">${fileMatch[1]}</code>
-        <button onclick="copyToClipboard('${fileMatch[1]}')" class="text-xs px-2 py-1 rounded bg-slate-700 text-slate-300 hover:text-white flex-shrink-0">
-          <i class="fas fa-copy"></i>
-        </button>
+function extractId() {
+  const link = document.getElementById('drive-link-inp').value.trim()
+  const res = document.getElementById('extract-result')
+  const fileM = link.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || link.match(/[?&]id=([a-zA-Z0-9_-]+)/)
+  const folderM = link.match(/\/folders\/([a-zA-Z0-9_-]+)/)
+  if (fileM) {
+    const id = fileM[1]
+    res.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <i class="fas fa-check-circle" style="color:var(--success);font-size:13px"></i>
+        <span style="font-size:12px;font-weight:600;color:var(--success)">Lấy File ID thành công!</span>
       </div>
-      <p class="text-xs text-slate-500 mt-2">Preview: <a href="https://drive.google.com/file/d/${fileMatch[1]}/preview" target="_blank" class="text-indigo-400 hover:underline">Xem thử</a></p>`
-    resultEl.classList.remove('hidden')
-  } else if (folderMatch) {
-    resultEl.innerHTML = `
-      <p class="text-xs text-slate-400 mb-1">Folder ID:</p>
-      <div class="flex items-center gap-2">
-        <code class="text-yellow-400 text-sm flex-1 break-all">${folderMatch[1]}</code>
-        <button onclick="copyToClipboard('${folderMatch[1]}')" class="text-xs px-2 py-1 rounded bg-slate-700 text-slate-300 hover:text-white flex-shrink-0">
-          <i class="fas fa-copy"></i>
-        </button>
+      <div style="display:flex;align-items:center;gap:8px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 12px">
+        <code style="color:#86efac;font-size:13px;flex:1;word-break:break-all;font-family:monospace">${id}</code>
+        <button class="btn btn-secondary btn-xs" onclick="copyText('${id}')" title="Copy ID"><i class="fas fa-copy"></i></button>
+      </div>
+      <p style="font-size:11px;color:var(--text-muted);margin-top:8px">
+        <i class="fas fa-info-circle" style="margin-right:4px"></i>Copy ID này vào ô "Drive File ID" khi thêm video
+      </p>`
+  } else if (folderM) {
+    const id = folderM[1]
+    res.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <i class="fas fa-folder" style="color:var(--warning);font-size:13px"></i>
+        <span style="font-size:12px;font-weight:600;color:var(--warning)">Folder ID:</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 12px">
+        <code style="color:#fcd34d;font-size:13px;flex:1;word-break:break-all;font-family:monospace">${id}</code>
+        <button class="btn btn-secondary btn-xs" onclick="copyText('${id}')" title="Copy ID"><i class="fas fa-copy"></i></button>
       </div>`
-    resultEl.classList.remove('hidden')
   } else {
-    resultEl.innerHTML = `<p class="text-red-400 text-sm">Không tìm thấy ID. Vui lòng kiểm tra lại link.</p>`
-    resultEl.classList.remove('hidden')
+    res.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px">
+        <i class="fas fa-times-circle" style="color:var(--danger)"></i>
+        <p style="font-size:13px;color:var(--danger)">Không nhận diện được link Google Drive. Vui lòng kiểm tra lại.</p>
+      </div>`
   }
+  res.classList.remove('hidden')
 }
 
 async function importVideos() {
-  const chapterId = document.getElementById('import-chapter-select').value
-  const jsonText = document.getElementById('import-json').value.trim()
-  const resultEl = document.getElementById('import-result')
-  
-  if (!chapterId) { showToast('Vui lòng chọn chương đích', 'error'); return }
-  if (!jsonText) { showToast('Vui lòng nhập dữ liệu JSON', 'error'); return }
-  
+  const chapterId = document.getElementById('imp-chapter').value
+  const jsonTxt = document.getElementById('imp-json').value.trim()
+  const res = document.getElementById('imp-result')
+  if (!chapterId) { toast('Vui lòng chọn chương đích', 'error'); return }
+  if (!jsonTxt) { toast('Vui lòng nhập dữ liệu JSON', 'error'); return }
   let videos
-  try { videos = JSON.parse(jsonText) } catch { showToast('JSON không hợp lệ', 'error'); return }
-  if (!Array.isArray(videos)) { showToast('Dữ liệu phải là mảng JSON', 'error'); return }
-  
-  resultEl.innerHTML = `<div class="text-slate-400 text-sm"><i class="fas fa-spinner fa-spin mr-2"></i>Đang import ${videos.length} video...</div>`
-  resultEl.classList.remove('hidden')
-  
-  let success = 0, failed = 0
+  try { videos = JSON.parse(jsonTxt) } catch { toast('JSON không hợp lệ', 'error'); return }
+  if (!Array.isArray(videos) || !videos.length) { toast('Dữ liệu phải là mảng JSON không rỗng', 'error'); return }
+  res.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:var(--text-muted);font-size:13px"><div class="spinner"></div> Đang import ${videos.length} video...</div>`
+  res.classList.remove('hidden')
+  let ok = 0, fail = 0
   for (let i = 0; i < videos.length; i++) {
-    const v = videos[i]
     try {
-      await apiPost(`/api/chapters/${chapterId}/videos`, {
-        title: v.title, drive_file_id: v.drive_file_id, duration: v.duration || null,
-        description: v.description || null, sort_order: i + 1
-      })
-      success++
-    } catch { failed++ }
+      await apiPost(`/api/chapters/${chapterId}/videos`, { ...videos[i], sort_order: i + 1 })
+      ok++
+    } catch { fail++ }
   }
-  resultEl.innerHTML = `<div class="${failed > 0 ? 'text-yellow-400' : 'text-green-400'} text-sm">
-    ✓ Import xong: ${success} thành công${failed > 0 ? `, ${failed} thất bại` : ''}
-  </div>`
+  res.innerHTML = `<div style="padding:10px 14px;border-radius:var(--radius-sm);background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.2);color:#6ee7b7;font-size:13px">
+    <i class="fas fa-check-circle" style="margin-right:6px"></i>Import xong: <strong>${ok}</strong> thành công${fail?`, <strong style="color:var(--danger)">${fail}</strong> thất bại`:''}</div>`
 }
 
-// ─── Modals ────────────────────────────────────────────
-function showModal(content) {
-  const overlay = document.createElement('div')
-  overlay.id = 'modal-overlay'
-  overlay.className = 'modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4'
-  overlay.onclick = (e) => { if (e.target === overlay) closeModal() }
-  overlay.innerHTML = `<div class="glass rounded-2xl w-full max-w-lg p-6 fade-in relative">${content}</div>`
-  document.body.appendChild(overlay)
+// ─── Modals ────────────────────────────────────────
+function openModal(html) {
+  closeModal()
+  const el = document.createElement('div')
+  el.className = 'modal-overlay'
+  el.id = 'modal'
+  el.onclick = e => { if (e.target === el) closeModal() }
+  el.innerHTML = `<div class="modal-box">${html}</div>`
+  document.body.appendChild(el)
 }
+function closeModal() { document.getElementById('modal')?.remove() }
 
-function closeModal() {
-  document.getElementById('modal-overlay')?.remove()
-}
-
-function showCourseModal(courseId = null) {
-  const course = courseId ? state.courses.find(c => c.id === courseId) : null
-  showModal(`
-    <div class="flex items-center justify-between mb-5">
-      <h3 class="text-white font-semibold text-lg">${course ? 'Sửa khóa học' : 'Thêm khóa học'}</h3>
-      <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fas fa-times"></i></button>
+function modalCourse(id = null) {
+  const c = id ? S.courses.find(x => x.id === id) : null
+  openModal(`
+    <div class="modal-header">
+      <h3>${c ? 'Sửa khóa học' : 'Thêm khóa học mới'}</h3>
+      <button class="modal-close" onclick="closeModal()"><i class="fas fa-times"></i></button>
     </div>
-    <form onsubmit="saveCourse(event, ${courseId})" class="space-y-4">
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Tên khóa học *</label>
-        <input type="text" name="title" value="${course?.title || ''}" required placeholder="VD: JavaScript Cơ Bản"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+    <form onsubmit="saveCourse(event,${id})">
+      <div class="modal-form-group">
+        <label class="modal-label">Tên khóa học *</label>
+        <input name="title" class="form-input-dark w-full" value="${c?.title||''}" required placeholder="VD: JavaScript Cơ Bản">
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Mô tả</label>
-        <textarea name="description" rows="3" placeholder="Mô tả khóa học..."
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">${course?.description || ''}</textarea>
+      <div class="modal-form-group">
+        <label class="modal-label">Mô tả</label>
+        <textarea name="description" class="form-input-dark w-full" placeholder="Mô tả khóa học...">${c?.description||''}</textarea>
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Google Drive Folder ID (tùy chọn)</label>
-        <input type="text" name="drive_folder_id" value="${course?.drive_folder_id || ''}" placeholder="Folder ID từ Google Drive"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+      <div class="modal-form-group">
+        <label class="modal-label">Google Drive Folder ID (tùy chọn)</label>
+        <input name="drive_folder_id" class="form-input-dark w-full" value="${c?.drive_folder_id||''}" placeholder="Folder ID">
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Thứ tự hiển thị</label>
-        <input type="number" name="sort_order" value="${course?.sort_order || 0}" min="0"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none focus:border-indigo-500 text-sm">
+      <div class="modal-form-group">
+        <label class="modal-label">Thứ tự hiển thị</label>
+        <input name="sort_order" type="number" min="0" class="form-input-dark w-full" value="${c?.sort_order||0}">
       </div>
-      <div class="flex gap-3 pt-2">
-        <button type="button" onclick="closeModal()" class="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-400 hover:text-white transition text-sm">Hủy</button>
-        <button type="submit" class="flex-1 py-2.5 rounded-xl btn-primary text-white text-sm">
-          <i class="fas fa-save mr-2"></i>${course ? 'Lưu thay đổi' : 'Thêm mới'}
-        </button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> ${c?'Lưu thay đổi':'Thêm mới'}</button>
       </div>
     </form>`)
 }
 
-async function saveCourse(e, courseId) {
+async function saveCourse(e, id) {
   e.preventDefault()
-  const form = e.target
-  const data = {
-    title: form.title.value, description: form.description.value,
-    drive_folder_id: form.drive_folder_id.value, sort_order: parseInt(form.sort_order.value) || 0
-  }
+  const f = e.target
+  const data = { title: f.title.value, description: f.description.value, drive_folder_id: f.drive_folder_id.value, sort_order: +f.sort_order.value||0 }
   try {
-    if (courseId) await apiPut(`/api/courses/${courseId}`, data)
-    else await apiPost('/api/courses', data)
-    closeModal()
-    showToast(courseId ? 'Đã cập nhật khóa học' : 'Đã thêm khóa học', 'success')
-    loadAdminCourses()
-  } catch (err) {
-    showToast(err.response?.data?.error || 'Lỗi lưu dữ liệu', 'error')
-  }
+    if (id) await apiPut(`/api/courses/${id}`, data); else await apiPost('/api/courses', data)
+    closeModal(); toast(id?'Đã cập nhật khóa học':'Đã thêm khóa học mới', 'success'); loadAdminCourses()
+  } catch (err) { toast(err.response?.data?.error||'Lỗi lưu dữ liệu', 'error') }
 }
 
-async function deleteCourse(courseId) {
+async function deleteCourse(id) {
   if (!confirm('Xóa khóa học này? Tất cả chương và video bên trong cũng bị xóa!')) return
-  try {
-    await apiDelete(`/api/courses/${courseId}`)
-    showToast('Đã xóa khóa học', 'success')
-    loadAdminCourses()
-  } catch (err) {
-    showToast('Lỗi xóa dữ liệu', 'error')
-  }
+  try { await apiDel(`/api/courses/${id}`); toast('Đã xóa khóa học', 'success'); loadAdminCourses() }
+  catch { toast('Lỗi xóa dữ liệu', 'error') }
 }
 
-function showChapterModal(courseId, chapterId = null) {
-  showModal(`
-    <div class="flex items-center justify-between mb-5">
-      <h3 class="text-white font-semibold text-lg">${chapterId ? 'Sửa chương' : 'Thêm chương'}</h3>
-      <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fas fa-times"></i></button>
+function modalChapter(courseId, id = null) {
+  openModal(`
+    <div class="modal-header">
+      <h3>${id?'Sửa chương':'Thêm chương mới'}</h3>
+      <button class="modal-close" onclick="closeModal()"><i class="fas fa-times"></i></button>
     </div>
-    <form onsubmit="saveChapter(event, ${courseId}, ${chapterId})" class="space-y-4">
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Tên chương *</label>
-        <input type="text" name="title" required placeholder="VD: Chương 1: Giới thiệu"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+    <form onsubmit="saveChapter(event,${courseId},${id})">
+      <div class="modal-form-group">
+        <label class="modal-label">Tên chương *</label>
+        <input name="title" class="form-input-dark w-full" required placeholder="VD: Chương 1: Giới thiệu">
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Mô tả</label>
-        <textarea name="description" rows="2" placeholder="Mô tả chương..."
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm"></textarea>
+      <div class="modal-form-group">
+        <label class="modal-label">Mô tả</label>
+        <textarea name="description" class="form-input-dark w-full" placeholder="Mô tả chương..."></textarea>
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Thứ tự</label>
-        <input type="number" name="sort_order" value="0" min="0"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none focus:border-indigo-500 text-sm">
+      <div class="modal-form-group">
+        <label class="modal-label">Thứ tự</label>
+        <input name="sort_order" type="number" min="0" class="form-input-dark w-full" value="0">
       </div>
-      <div class="flex gap-3 pt-2">
-        <button type="button" onclick="closeModal()" class="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-400 hover:text-white transition text-sm">Hủy</button>
-        <button type="submit" class="flex-1 py-2.5 rounded-xl btn-primary text-white text-sm">Lưu</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> Lưu</button>
       </div>
     </form>`)
 }
 
-async function saveChapter(e, courseId, chapterId) {
+async function saveChapter(e, courseId, id) {
   e.preventDefault()
-  const form = e.target
-  const data = { title: form.title.value, description: form.description.value, sort_order: parseInt(form.sort_order.value) || 0 }
+  const f = e.target
+  const data = { title: f.title.value, description: f.description.value, sort_order: +f.sort_order.value||0 }
   try {
-    if (chapterId) await apiPut(`/api/chapters/${chapterId}`, data)
-    else await apiPost(`/api/courses/${courseId}/chapters`, data)
-    closeModal()
-    showToast(chapterId ? 'Đã cập nhật chương' : 'Đã thêm chương', 'success')
-    toggleChaptersAdmin(courseId)
-    setTimeout(() => toggleChaptersAdmin(courseId), 100)
-  } catch (err) {
-    showToast('Lỗi lưu dữ liệu', 'error')
-  }
+    if (id) await apiPut(`/api/chapters/${id}`, data); else await apiPost(`/api/courses/${courseId}/chapters`, data)
+    closeModal(); toast(id?'Đã cập nhật chương':'Đã thêm chương mới', 'success')
+    document.getElementById(`acs-${courseId}`)?.classList.add('hidden')
+    setTimeout(() => toggleAdminChapters(courseId), 100)
+  } catch { toast('Lỗi lưu dữ liệu', 'error') }
 }
 
-async function deleteChapter(chapterId, courseId) {
+async function deleteChapter(id, courseId) {
   if (!confirm('Xóa chương này? Tất cả video bên trong cũng bị xóa!')) return
   try {
-    await apiDelete(`/api/chapters/${chapterId}`)
-    showToast('Đã xóa chương', 'success')
-    toggleChaptersAdmin(courseId)
-    setTimeout(() => toggleChaptersAdmin(courseId), 100)
-  } catch {
-    showToast('Lỗi xóa dữ liệu', 'error')
-  }
+    await apiDel(`/api/chapters/${id}`); toast('Đã xóa chương', 'success')
+    document.getElementById(`acs-${courseId}`)?.classList.add('hidden')
+    setTimeout(() => toggleAdminChapters(courseId), 100)
+  } catch { toast('Lỗi xóa dữ liệu', 'error') }
 }
 
-function showVideoModal(chapterId, videoId = null) {
-  showModal(`
-    <div class="flex items-center justify-between mb-5">
-      <h3 class="text-white font-semibold text-lg">${videoId ? 'Sửa video' : 'Thêm video'}</h3>
-      <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fas fa-times"></i></button>
+function modalVideo(chapterId, id = null) {
+  openModal(`
+    <div class="modal-header">
+      <h3>${id?'Sửa video':'Thêm video mới'}</h3>
+      <button class="modal-close" onclick="closeModal()"><i class="fas fa-times"></i></button>
     </div>
-    <form onsubmit="saveVideo(event, ${chapterId}, ${videoId})" class="space-y-4">
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Tên video *</label>
-        <input type="text" name="title" required placeholder="VD: Bài 1: Giới thiệu"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+    <form onsubmit="saveVideo(event,${chapterId},${id})">
+      <div class="modal-form-group">
+        <label class="modal-label">Tên bài học *</label>
+        <input name="title" class="form-input-dark w-full" required placeholder="VD: Bài 1: Giới thiệu">
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Google Drive File ID hoặc Link *</label>
-        <div class="flex gap-2">
-          <input type="text" name="drive_file_id" required placeholder="File ID hoặc paste link Drive"
-            class="flex-1 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm"
-            oninput="autoExtractId(this)">
-          <button type="button" onclick="previewDriveVideo()" class="px-3 py-2 rounded-xl bg-slate-700 text-slate-300 hover:text-white text-sm flex-shrink-0">
-            <i class="fas fa-eye"></i>
-          </button>
+      <div class="modal-form-group">
+        <label class="modal-label">Google Drive File ID hoặc Link *</label>
+        <div style="display:flex;gap:8px">
+          <input name="drive_file_id" class="form-input-dark" style="flex:1" required
+            placeholder="Paste link hoặc File ID" oninput="autoExtract(this)">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="previewVideo()"><i class="fas fa-eye"></i></button>
         </div>
-        <p class="text-xs text-slate-500 mt-1">Hỗ trợ link đầy đủ hoặc chỉ File ID</p>
+        <p style="font-size:11px;color:var(--text-muted);margin-top:4px">Hỗ trợ paste link đầy đủ — tự động lấy ID</p>
       </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="text-sm text-slate-400 mb-1 block">Thời lượng</label>
-          <input type="text" name="duration" placeholder="15:30"
-            class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+      <div id="video-preview" class="hidden" style="margin-bottom:14px;border-radius:var(--radius-sm);overflow:hidden;position:relative;padding-top:28%">
+        <iframe id="preview-frame" src="" style="position:absolute;inset:0;width:100%;height:100%;border:none" allow="autoplay"></iframe>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="modal-form-group">
+          <label class="modal-label">Thời lượng</label>
+          <input name="duration" class="form-input-dark w-full" placeholder="15:30">
         </div>
-        <div>
-          <label class="text-sm text-slate-400 mb-1 block">Thứ tự</label>
-          <input type="number" name="sort_order" value="0" min="0"
-            class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none focus:border-indigo-500 text-sm">
+        <div class="modal-form-group">
+          <label class="modal-label">Thứ tự</label>
+          <input name="sort_order" type="number" min="0" class="form-input-dark w-full" value="0">
         </div>
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Mô tả</label>
-        <textarea name="description" rows="2" placeholder="Mô tả video..."
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm"></textarea>
+      <div class="modal-form-group">
+        <label class="modal-label">Mô tả</label>
+        <textarea name="description" class="form-input-dark w-full" rows="2" placeholder="Mô tả bài học..."></textarea>
       </div>
-      <div id="video-preview-small" class="hidden rounded-lg overflow-hidden" style="padding-top: 25%; position: relative;">
-        <iframe id="preview-iframe" class="absolute inset-0 w-full h-full" allow="autoplay" allowfullscreen></iframe>
-      </div>
-      <div class="flex gap-3 pt-2">
-        <button type="button" onclick="closeModal()" class="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-400 hover:text-white transition text-sm">Hủy</button>
-        <button type="submit" class="flex-1 py-2.5 rounded-xl btn-primary text-white text-sm">
-          <i class="fas fa-save mr-2"></i>Lưu
-        </button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> Lưu</button>
       </div>
     </form>`)
 }
 
-function autoExtractId(input) {
-  const val = input.value.trim()
-  const match = val.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || val.match(/[?&]id=([a-zA-Z0-9_-]+)/)
-  if (match) input.value = match[1]
+function autoExtract(inp) {
+  const v = inp.value.trim()
+  const m = v.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || v.match(/[?&]id=([a-zA-Z0-9_-]+)/)
+  if (m && m[1].length > 10) inp.value = m[1]
 }
 
-function previewDriveVideo() {
-  const modal = document.getElementById('modal-overlay')
-  const fileId = modal?.querySelector('[name="drive_file_id"]')?.value
-  if (!fileId) return
-  const preview = document.getElementById('video-preview-small')
-  const iframe = document.getElementById('preview-iframe')
-  iframe.src = `https://drive.google.com/file/d/${fileId}/preview`
-  preview.classList.remove('hidden')
+function previewVideo() {
+  // Admin only: preview in modal using direct Drive ID (admin has full access)
+  const fileId = document.querySelector('#modal [name="drive_file_id"]')?.value?.trim()
+  if (!fileId) { toast('Nhập File ID hoặc link trước', 'error'); return }
+  // Extract ID if full URL pasted
+  const m = fileId.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || fileId.match(/[?&]id=([a-zA-Z0-9_-]+)/)
+  const id = m ? m[1] : fileId
+  if (id.length < 10) { toast('File ID không hợp lệ', 'error'); return }
+  const preview = document.getElementById('video-preview')
+  const frame = document.getElementById('preview-frame')
+  if (frame) frame.src = `https://drive.google.com/file/d/${id}/preview?rm=minimal`
+  if (preview) preview.classList.remove('hidden')
 }
 
-async function saveVideo(e, chapterId, videoId) {
+async function saveVideo(e, chapterId, id) {
   e.preventDefault()
-  const form = e.target
-  const data = {
-    title: form.title.value, drive_file_id: form.drive_file_id.value,
-    duration: form.duration.value || null, description: form.description.value,
-    sort_order: parseInt(form.sort_order.value) || 0
-  }
+  const f = e.target
+  const data = { title: f.title.value, drive_file_id: f.drive_file_id.value.trim(), duration: f.duration.value||null, description: f.description.value, sort_order: +f.sort_order.value||0 }
   try {
-    if (videoId) await apiPut(`/api/videos/${videoId}`, data)
-    else await apiPost(`/api/chapters/${chapterId}/videos`, data)
-    closeModal()
-    showToast(videoId ? 'Đã cập nhật video' : 'Đã thêm video', 'success')
-    toggleVideosAdmin(chapterId, null)
-    setTimeout(() => toggleVideosAdmin(chapterId, null), 100)
-  } catch (err) {
-    showToast(err.response?.data?.error || 'Lỗi lưu dữ liệu', 'error')
-  }
+    if (id) await apiPut(`/api/videos/${id}`, data); else await apiPost(`/api/chapters/${chapterId}/videos`, data)
+    closeModal(); toast(id?'Đã cập nhật video':'Đã thêm video mới', 'success')
+    const avl = document.getElementById(`avl-${chapterId}`)
+    if (avl && !avl.classList.contains('hidden')) { avl.classList.add('hidden'); setTimeout(()=>toggleAdminVideos(chapterId),100) }
+  } catch (err) { toast(err.response?.data?.error||'Lỗi lưu dữ liệu', 'error') }
 }
 
-async function deleteVideo(videoId, chapterId) {
+async function deleteVideo(id, chapterId) {
   if (!confirm('Xóa video này?')) return
   try {
-    await apiDelete(`/api/videos/${videoId}`)
-    showToast('Đã xóa video', 'success')
-    toggleVideosAdmin(chapterId, null)
-    setTimeout(() => toggleVideosAdmin(chapterId, null), 100)
-  } catch {
-    showToast('Lỗi xóa dữ liệu', 'error')
-  }
+    await apiDel(`/api/videos/${id}`); toast('Đã xóa video', 'success')
+    const avl = document.getElementById(`avl-${chapterId}`)
+    if (avl && !avl.classList.contains('hidden')) { avl.classList.add('hidden'); setTimeout(()=>toggleAdminVideos(chapterId),100) }
+  } catch { toast('Lỗi xóa dữ liệu', 'error') }
 }
 
-function showUserModal() {
-  showModal(`
-    <div class="flex items-center justify-between mb-5">
-      <h3 class="text-white font-semibold text-lg">Thêm người dùng</h3>
-      <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fas fa-times"></i></button>
+function modalUser() {
+  openModal(`
+    <div class="modal-header">
+      <h3>Thêm người dùng</h3>
+      <button class="modal-close" onclick="closeModal()"><i class="fas fa-times"></i></button>
     </div>
-    <form onsubmit="saveUser(event)" class="space-y-4">
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Tên đăng nhập *</label>
-        <input type="text" name="username" required placeholder="username" autocomplete="off"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+    <form onsubmit="saveUser(event)">
+      <div class="modal-form-group">
+        <label class="modal-label">Tên đăng nhập *</label>
+        <input name="username" class="form-input-dark w-full" required placeholder="username" autocomplete="off">
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Mật khẩu *</label>
-        <input type="password" name="password" required placeholder="Tối thiểu 6 ký tự" autocomplete="new-password"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+      <div class="modal-form-group">
+        <label class="modal-label">Mật khẩu * (tối thiểu 6 ký tự)</label>
+        <input name="password" type="password" class="form-input-dark w-full" required placeholder="••••••••" autocomplete="new-password">
       </div>
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Vai trò</label>
-        <select name="role" class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none focus:border-indigo-500 text-sm">
-          <option value="viewer">👤 Viewer (Chỉ xem)</option>
-          <option value="admin">👑 Admin (Quản trị)</option>
+      <div class="modal-form-group">
+        <label class="modal-label">Vai trò</label>
+        <select name="role" class="form-input-dark w-full">
+          <option value="viewer">👤 Viewer — Chỉ xem</option>
+          <option value="admin">👑 Admin — Quản trị</option>
         </select>
       </div>
-      <div class="flex gap-3 pt-2">
-        <button type="button" onclick="closeModal()" class="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-400 hover:text-white transition text-sm">Hủy</button>
-        <button type="submit" class="flex-1 py-2.5 rounded-xl btn-primary text-white text-sm">Thêm mới</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-user-plus"></i> Tạo tài khoản</button>
       </div>
     </form>`)
 }
 
 async function saveUser(e) {
   e.preventDefault()
-  const form = e.target
+  const f = e.target
   try {
-    await apiPost('/api/users', { username: form.username.value, password: form.password.value, role: form.role.value })
-    closeModal()
-    showToast('Đã thêm người dùng', 'success')
-    loadAdminUsers()
-  } catch (err) {
-    showToast(err.response?.data?.error || 'Lỗi tạo tài khoản', 'error')
-  }
+    await apiPost('/api/users', { username: f.username.value, password: f.password.value, role: f.role.value })
+    closeModal(); toast('Đã tạo tài khoản mới', 'success'); loadAdminUsers()
+  } catch (err) { toast(err.response?.data?.error||'Lỗi tạo tài khoản', 'error') }
 }
 
-function showChangePasswordModal(userId) {
-  showModal(`
-    <div class="flex items-center justify-between mb-5">
-      <h3 class="text-white font-semibold text-lg">Đổi mật khẩu</h3>
-      <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fas fa-times"></i></button>
+async function deleteUser(id) {
+  if (!confirm('Xóa người dùng này?')) return
+  try { await apiDel(`/api/users/${id}`); toast('Đã xóa người dùng', 'success'); loadAdminUsers() }
+  catch { toast('Lỗi xóa người dùng', 'error') }
+}
+
+function modalChangePwd(userId) {
+  openModal(`
+    <div class="modal-header">
+      <h3>Đổi mật khẩu</h3>
+      <button class="modal-close" onclick="closeModal()"><i class="fas fa-times"></i></button>
     </div>
-    <form onsubmit="changePassword(event, ${userId})" class="space-y-4">
-      <div>
-        <label class="text-sm text-slate-400 mb-1 block">Mật khẩu mới *</label>
-        <input type="password" name="password" required placeholder="Tối thiểu 6 ký tự" autocomplete="new-password"
-          class="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-sm">
+    <form onsubmit="changePwd(event,${userId})">
+      <div class="modal-form-group">
+        <label class="modal-label">Mật khẩu mới * (tối thiểu 6 ký tự)</label>
+        <input name="password" type="password" class="form-input-dark w-full" required placeholder="••••••••" autocomplete="new-password">
       </div>
-      <div class="flex gap-3 pt-2">
-        <button type="button" onclick="closeModal()" class="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-400 hover:text-white transition text-sm">Hủy</button>
-        <button type="submit" class="flex-1 py-2.5 rounded-xl btn-primary text-white text-sm">Đổi mật khẩu</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-key"></i> Đổi mật khẩu</button>
       </div>
     </form>`)
 }
 
-async function changePassword(e, userId) {
+async function changePwd(e, userId) {
   e.preventDefault()
-  const password = e.target.password.value
   try {
-    await apiPut(`/api/users/${userId}/password`, { password })
-    closeModal()
-    showToast('Đã đổi mật khẩu', 'success')
-  } catch (err) {
-    showToast(err.response?.data?.error || 'Lỗi đổi mật khẩu', 'error')
-  }
+    await apiPut(`/api/users/${userId}/password`, { password: e.target.password.value })
+    closeModal(); toast('Đã đổi mật khẩu thành công', 'success')
+  } catch (err) { toast(err.response?.data?.error||'Lỗi đổi mật khẩu', 'error') }
 }
 
-async function deleteUser(userId) {
-  if (!confirm('Xóa người dùng này?')) return
-  try {
-    await apiDelete(`/api/users/${userId}`)
-    showToast('Đã xóa người dùng', 'success')
-    loadAdminUsers()
-  } catch {
-    showToast('Lỗi xóa người dùng', 'error')
-  }
+// ─── Sidebar mobile ────────────────────────────────
+function openSidebar() {
+  document.getElementById('sidebar')?.classList.add('open')
+  document.getElementById('sidebar-overlay')?.classList.add('show')
+  const closeBtn = document.getElementById('sidebar-close-btn')
+  if (closeBtn) closeBtn.style.display = 'flex'
 }
-
-// ─── Utilities ────────────────────────────────────────
-function showToast(msg, type = 'info') {
-  const colors = { success: 'bg-green-500', error: 'bg-red-500', info: 'bg-indigo-500' }
-  const toast = document.createElement('div')
-  toast.className = `fixed bottom-4 right-4 z-50 px-4 py-3 rounded-xl text-white text-sm font-medium shadow-lg flex items-center gap-2 fade-in ${colors[type]}`
-  toast.innerHTML = `${type === 'success' ? '<i class="fas fa-check-circle"></i>' : type === 'error' ? '<i class="fas fa-exclamation-circle"></i>' : '<i class="fas fa-info-circle"></i>'} ${msg}`
-  document.body.appendChild(toast)
-  setTimeout(() => toast.remove(), 3000)
-}
-
-function copyToClipboard(text) {
-  navigator.clipboard.writeText(text).then(() => showToast('Đã copy!', 'success'))
-}
-
-function toggleSidebar() {
-  const sidebar = document.getElementById('sidebar')
-  sidebar?.classList.toggle('open')
-}
-
 function closeSidebar() {
   document.getElementById('sidebar')?.classList.remove('open')
+  document.getElementById('sidebar-overlay')?.classList.remove('show')
 }
 
-// ─── App Init ──────────────────────────────────────────
-async function init() {
-  state.user = await checkAuth()
-  render()
+// ─── Utilities ──────────────────────────────────────
+function toast(msg, type = 'info') {
+  const tc = document.getElementById('toast-container')
+  if (!tc) return
+  const icons = { success: 'fa-check-circle', error: 'fa-exclamation-circle', info: 'fa-info-circle' }
+  const t = document.createElement('div')
+  t.className = `toast toast-${type}`
+  t.innerHTML = `<i class="fas ${icons[type]}"></i><span>${msg}</span>`
+  tc.appendChild(t)
+  setTimeout(() => { t.style.opacity='0'; t.style.transition='opacity 0.3s'; setTimeout(()=>t.remove(),300) }, 3000)
 }
 
+function copyText(text) {
+  navigator.clipboard.writeText(text).then(() => toast('Đã copy!', 'success'))
+}
+
+function escHtml(str) {
+  return String(str).replace(/`/g, '\\`').replace(/\$/g, '\\$')
+}
+
+// ─── Start ──────────────────────────────────────────
 init()
