@@ -22,6 +22,6 @@ INSERT OR IGNORE INTO videos (chapter_id, title, drive_file_id, duration, sort_o
   (2, 'Bài 2: String và Number', '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs', '22:00', 2),
   (3, 'Bài 1: Function Declaration', '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs', '25:10', 1);
 
--- Sample viewer user (password: viewer123)
+-- Sample viewer user (password: viewer123 - SHA256 hashed)
 INSERT OR IGNORE INTO users (username, password_hash, role) VALUES
-  ('viewer', 'a8e0f5b7c42a1d0c9e8f3b2d1a7e4c6f9b0d2e5a8c1f4b7d0e3a6c9f2b5d8e1', 'viewer');
+  ('viewer', '65375049b9e4d7cad6c9ba286fdeb9394b28135a3e84136404cfccfdcc438894', 'viewer');
