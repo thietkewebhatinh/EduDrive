@@ -72,7 +72,17 @@ npm run deploy
 - **Video**: Google Drive embed iframe
 - **Deploy**: Cloudflare Pages
 
+## Deploy với Cloudflare D1 (đã hoàn thành)
+| Thành phần | Chi tiết |
+|-----------|---------|
+| **Pages URL** | https://edudrive-8ii.pages.dev |
+| **D1 Database** | `edudrive-production` |
+| **Database ID** | `1645cd69-80fe-4883-9bd9-3999223af61e` |
+| **Account ID** | `b457ad403673fb106d0a5320e44c5d3f` |
+| **JWT Secret** | Stored as Cloudflare Pages secret |
+
 ## Platform
-- **Platform**: Cloudflare Pages
-- **Status**: ✅ Active (Sandbox)
-- **Last Updated**: 2024-04-15
+- **Platform**: Cloudflare Pages + D1 Database
+- **Status**: ✅ Active (Production)
+- **Production URL**: https://edudrive-8ii.pages.dev
+- **Last Updated**: 2026-04-15
