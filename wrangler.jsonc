@@ -1,14 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "edudrive",
+  "name": "hoc-ai",
   "compatibility_date": "2026-04-13",
   "pages_build_output_dir": "./dist",
   "compatibility_flags": ["nodejs_compat"],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "edudrive-production",
-      "database_id": "1645cd69-80fe-4883-9bd9-3999223af61e"
+      "database_name": "hoc-ai",
+      "database_id": "4c43c8bb-50ea-4cdb-bbf4-19d2b25284cd"
     }
   ]
 }
