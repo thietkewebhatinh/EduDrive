@@ -900,17 +900,33 @@ async function toggleAdminVideos(chapterId) {
     container.classList.remove('hidden')
     container.innerHTML = `<div style="padding:8px 16px 8px 32px"><div class="spinner" style="width:14px;height:14px;border-width:2px"></div></div>`
     try {
-      const videos = await apiGet(`/api/chapters/${chapterId}/videos`)
+      // API trả về youtube_id (chỉ admin thấy) — field này chỉ dùng trong admin panel
+      const videos = await apiGet(`/api/chapters/${chapterId}/videos?admin=1`)
       container.innerHTML = videos.length ? videos.map(v => `
         <div class="video-row">
           <i class="fas fa-play-circle"></i>
           <div class="video-row-info">
-            <div class="video-row-title">${v.title}</div>
-            ${v.duration ? `<div class="video-row-duration"><i class="fas fa-clock" style="font-size:10px;margin-right:3px"></i>${v.duration}</div>` : ''}
+            <div class="video-row-title">${escHtml(v.title)}</div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px">
+              ${v.duration ? `<div class="video-row-duration"><i class="fas fa-clock" style="font-size:10px;margin-right:3px"></i>${escHtml(v.duration)}</div>` : ''}
+              <!-- Badge Drive -->
+              <span style="font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(66,133,244,.15);color:#7eb3ff;border:1px solid rgba(66,133,244,.2)">
+                <i class="fab fa-google-drive" style="margin-right:3px"></i>Drive
+              </span>
+              <!-- Badge YouTube (chỉ hiện nếu có backup) -->
+              ${v.has_youtube ? `
+              <span style="font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(255,0,0,.1);color:#f87171;border:1px solid rgba(255,0,0,.2)">
+                <i class="fab fa-youtube" style="margin-right:3px"></i>YT Backup
+              </span>` : `
+              <span style="font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(100,116,139,.1);color:#64748b;border:1px solid rgba(100,116,139,.2)">
+                Chưa có YT backup
+              </span>`}
+            </div>
           </div>
           <div style="display:flex;gap:4px;margin-left:auto;flex-shrink:0">
-            <button class="btn btn-xs" style="background:rgba(99,102,241,0.1);color:var(--text-accent);border:1px solid rgba(99,102,241,0.2)" onclick="modalVideo(${chapterId},${v.id})">
-              <i class="fas fa-edit"></i>
+            <button class="btn btn-xs" style="background:rgba(99,102,241,0.1);color:var(--text-accent);border:1px solid rgba(99,102,241,0.2)"
+              onclick='modalVideo(${chapterId},${v.id},${JSON.stringify({title:v.title,drive_file_id:v.drive_file_id||"",youtube_id:v.youtube_id||"",duration:v.duration||"",description:v.description||"",sort_order:v.sort_order||0})})'>
+              <i class="fas fa-edit"></i> Sửa
             </button>
             <button class="btn btn-danger btn-xs" onclick="deleteVideo(${v.id},${chapterId})">
               <i class="fas fa-trash"></i>
@@ -918,7 +934,7 @@ async function toggleAdminVideos(chapterId) {
           </div>
         </div>`).join('')
         : '<p style="font-size:11px;color:var(--text-muted);padding:8px 16px 8px 32px">Chưa có video</p>'
-    } catch { container.innerHTML = '<p style="font-size:11px;color:var(--danger);padding:8px 16px 8px 32px">Lỗi</p>' }
+    } catch { container.innerHTML = '<p style="font-size:11px;color:var(--danger);padding:8px 16px 8px 32px">Lỗi tải danh sách</p>' }
   } else { container.classList.add('hidden') }
 }
 
@@ -974,8 +990,8 @@ function renderImport() {
       <p>Paste JSON danh sách video để import nhanh vào một chương</p>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Định dạng JSON:</div>
       <div class="code-block">[
-  {"title": "Bài 1: Giới thiệu", "drive_file_id": "FILE_ID_HERE", "duration": "10:30"},
-  {"title": "Bài 2: Cài đặt", "drive_file_id": "FILE_ID_HERE", "duration": "15:00"}
+  {"title": "Bài 1: Giới thiệu", "drive_file_id": "DRIVE_FILE_ID", "youtube_id": "YOUTUBE_ID_hoặc_để_trống", "duration": "10:30"},
+  {"title": "Bài 2: Cài đặt", "drive_file_id": "DRIVE_FILE_ID", "youtube_id": "", "duration": "15:00"}
 ]</div>
       <div class="modal-form-group">
         <label class="modal-label">Chọn chương đích</label>
@@ -985,7 +1001,7 @@ function renderImport() {
       </div>
       <div class="modal-form-group">
         <label class="modal-label">Dữ liệu JSON</label>
-        <textarea id="imp-json" class="form-input-dark" rows="6" placeholder='[{"title":"...","drive_file_id":"...","duration":"..."}]'></textarea>
+        <textarea id="imp-json" class="form-input-dark" rows="6" placeholder='[{"title":"...","drive_file_id":"DRIVE_ID","youtube_id":"YT_ID_hoặc_link","duration":"10:30"}]'></textarea>
       </div>
       <button class="btn btn-primary btn-sm" onclick="importVideos()"><i class="fas fa-file-import"></i> Import</button>
       <div id="imp-result" class="hidden" style="margin-top:12px"></div>
@@ -1200,7 +1216,8 @@ async function deleteChapter(id, courseId) {
   } catch { toast('Lỗi xóa dữ liệu', 'error') }
 }
 
-function modalVideo(chapterId, id = null) {
+function modalVideo(chapterId, id = null, existing = null) {
+  const ytVal = existing?.youtube_id || ''
   openModal(`
     <div class="modal-header">
       <h3>${id?'Sửa video':'Thêm video mới'}</h3>
@@ -1209,33 +1226,77 @@ function modalVideo(chapterId, id = null) {
     <form onsubmit="saveVideo(event,${chapterId},${id})">
       <div class="modal-form-group">
         <label class="modal-label">Tên bài học *</label>
-        <input name="title" class="form-input-dark w-full" required placeholder="VD: Bài 1: Giới thiệu">
+        <input name="title" class="form-input-dark w-full" required placeholder="VD: Bài 1: Giới thiệu"
+          value="${escHtml(existing?.title||'')}">
       </div>
+
+      <!-- ── Google Drive ── -->
       <div class="modal-form-group">
-        <label class="modal-label">Google Drive File ID hoặc Link *</label>
+        <label class="modal-label">
+          <i class="fab fa-google-drive" style="color:#4285f4;margin-right:5px"></i>
+          Google Drive File ID hoặc Link *
+        </label>
         <div style="display:flex;gap:8px">
           <input name="drive_file_id" class="form-input-dark" style="flex:1" required
-            placeholder="Paste link hoặc File ID" oninput="autoExtract(this)">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="previewVideo()"><i class="fas fa-eye"></i></button>
+            placeholder="Paste link Drive hoặc File ID" oninput="autoExtract(this)"
+            value="${escHtml(existing?.drive_file_id||'')}">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="previewDrive()" title="Xem thử Drive">
+            <i class="fas fa-eye"></i>
+          </button>
         </div>
-        <p style="font-size:11px;color:var(--text-muted);margin-top:4px">Hỗ trợ paste link đầy đủ — tự động lấy ID</p>
+        <p style="font-size:11px;color:var(--text-muted);margin-top:4px">
+          Hỗ trợ paste link đầy đủ — tự động lấy File ID
+        </p>
       </div>
-      <div id="video-preview" class="hidden" style="margin-bottom:14px;border-radius:var(--radius-sm);overflow:hidden;position:relative;padding-top:28%">
-        <iframe id="preview-frame" src="" style="position:absolute;inset:0;width:100%;height:100%;border:none" allow="autoplay"></iframe>
+
+      <!-- ── YouTube Backup ── -->
+      <div class="modal-form-group">
+        <label class="modal-label">
+          <i class="fab fa-youtube" style="color:#ff0000;margin-right:5px"></i>
+          YouTube Link hoặc Video ID
+          <span style="font-size:11px;color:var(--text-muted);font-weight:400;margin-left:6px">(tùy chọn – dùng làm backup khi Drive lỗi)</span>
+        </label>
+        <div style="display:flex;gap:8px">
+          <input name="youtube_id" class="form-input-dark" style="flex:1" id="yt-inp"
+            placeholder="https://youtu.be/... hoặc Video ID" oninput="autoExtractYt(this)"
+            value="${escHtml(ytVal)}">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="previewYoutube()" title="Xem thử YouTube">
+            <i class="fab fa-youtube"></i>
+          </button>
+        </div>
+        <p style="font-size:11px;color:var(--text-muted);margin-top:4px">
+          Hỗ trợ: youtu.be/ID · youtube.com/watch?v=ID · Shorts · Live · ID thuần
+        </p>
       </div>
+
+      <!-- Preview area (Drive hoặc YouTube) -->
+      <div id="video-preview" class="hidden"
+        style="margin-bottom:14px;border-radius:var(--radius-sm);overflow:hidden;position:relative;padding-top:30%">
+        <iframe id="preview-frame" src=""
+          style="position:absolute;inset:0;width:100%;height:100%;border:none"
+          allow="autoplay; fullscreen"></iframe>
+        <button onclick="document.getElementById('video-preview').classList.add('hidden');document.getElementById('preview-frame').src=''"
+          style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,.6);color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;font-size:11px;z-index:5">
+          ✕ Đóng
+        </button>
+      </div>
+
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
         <div class="modal-form-group">
           <label class="modal-label">Thời lượng</label>
-          <input name="duration" class="form-input-dark w-full" placeholder="15:30">
+          <input name="duration" class="form-input-dark w-full" placeholder="15:30"
+            value="${escHtml(existing?.duration||'')}">
         </div>
         <div class="modal-form-group">
           <label class="modal-label">Thứ tự</label>
-          <input name="sort_order" type="number" min="0" class="form-input-dark w-full" value="0">
+          <input name="sort_order" type="number" min="0" class="form-input-dark w-full"
+            value="${existing?.sort_order ?? 0}">
         </div>
       </div>
       <div class="modal-form-group">
         <label class="modal-label">Mô tả</label>
-        <textarea name="description" class="form-input-dark w-full" rows="2" placeholder="Mô tả bài học..."></textarea>
+        <textarea name="description" class="form-input-dark w-full" rows="2"
+          placeholder="Mô tả bài học...">${escHtml(existing?.description||'')}</textarea>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" onclick="closeModal()">Hủy</button>
@@ -1244,36 +1305,83 @@ function modalVideo(chapterId, id = null) {
     </form>`)
 }
 
+// Auto-extract Google Drive File ID khi paste link
 function autoExtract(inp) {
   const v = inp.value.trim()
   const m = v.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || v.match(/[?&]id=([a-zA-Z0-9_-]+)/)
   if (m && m[1].length > 10) inp.value = m[1]
 }
 
-function previewVideo() {
-  // Admin only: preview in modal using direct Drive ID (admin has full access)
+// Auto-extract YouTube Video ID khi paste link
+function autoExtractYt(inp) {
+  const v = inp.value.trim()
+  // Chỉ tự động rút nếu là link đầy đủ (có http)
+  if (!v.startsWith('http')) return
+  const patterns = [
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/v\/([a-zA-Z0-9_-]{11})/
+  ]
+  for (const p of patterns) {
+    const m = v.match(p)
+    if (m) { inp.value = m[1]; return }
+  }
+}
+
+// Preview Drive (admin only)
+function previewDrive() {
   const fileId = document.querySelector('#modal [name="drive_file_id"]')?.value?.trim()
-  if (!fileId) { toast('Nhập File ID hoặc link trước', 'error'); return }
-  // Extract ID if full URL pasted
+  if (!fileId) { toast('Nhập File ID hoặc link Drive trước', 'error'); return }
   const m = fileId.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || fileId.match(/[?&]id=([a-zA-Z0-9_-]+)/)
   const id = m ? m[1] : fileId
-  if (id.length < 10) { toast('File ID không hợp lệ', 'error'); return }
+  if (id.length < 10) { toast('Drive File ID không hợp lệ', 'error'); return }
   const preview = document.getElementById('video-preview')
-  const frame = document.getElementById('preview-frame')
+  const frame   = document.getElementById('preview-frame')
   if (frame) frame.src = `https://drive.google.com/file/d/${id}/preview?rm=minimal`
+  if (preview) preview.classList.remove('hidden')
+}
+
+// Preview YouTube (admin only — dùng trực tiếp ID để kiểm tra link)
+function previewYoutube() {
+  const raw = document.querySelector('#modal [name="youtube_id"]')?.value?.trim()
+  if (!raw) { toast('Nhập YouTube link hoặc Video ID trước', 'error'); return }
+  // Extract ID
+  let ytId = raw
+  const patterns = [
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)([a-zA-Z0-9_-]{11})/
+  ]
+  for (const p of patterns) {
+    const m = raw.match(p)
+    if (m) { ytId = m[1]; break }
+  }
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(ytId)) { toast('YouTube Video ID không hợp lệ (cần 11 ký tự)', 'error'); return }
+  const preview = document.getElementById('video-preview')
+  const frame   = document.getElementById('preview-frame')
+  // Admin preview — dùng embed trực tiếp để kiểm tra (chỉ trong modal admin)
+  if (frame) frame.src = `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0&modestbranding=1`
   if (preview) preview.classList.remove('hidden')
 }
 
 async function saveVideo(e, chapterId, id) {
   e.preventDefault()
   const f = e.target
-  const data = { title: f.title.value, drive_file_id: f.drive_file_id.value.trim(), duration: f.duration.value||null, description: f.description.value, sort_order: +f.sort_order.value||0 }
+  const data = {
+    title: f.title.value,
+    drive_file_id: f.drive_file_id.value.trim(),
+    youtube_id: f.youtube_id?.value?.trim() || null,
+    duration: f.duration.value || null,
+    description: f.description.value,
+    sort_order: +f.sort_order.value || 0
+  }
   try {
-    if (id) await apiPut(`/api/videos/${id}`, data); else await apiPost(`/api/chapters/${chapterId}/videos`, data)
-    closeModal(); toast(id?'Đã cập nhật video':'Đã thêm video mới', 'success')
+    if (id) await apiPut(`/api/videos/${id}`, data)
+    else     await apiPost(`/api/chapters/${chapterId}/videos`, data)
+    closeModal()
+    toast(id ? 'Đã cập nhật video' : 'Đã thêm video mới', 'success')
     const avl = document.getElementById(`avl-${chapterId}`)
     if (avl && !avl.classList.contains('hidden')) { avl.classList.add('hidden'); setTimeout(()=>toggleAdminVideos(chapterId),100) }
-  } catch (err) { toast(err.response?.data?.error||'Lỗi lưu dữ liệu', 'error') }
+  } catch (err) { toast(err.response?.data?.error || 'Lỗi lưu dữ liệu', 'error') }
 }
 
 async function deleteVideo(id, chapterId) {
