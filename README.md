@@ -1,119 +1,188 @@
-# EduDrive — Nền tảng Quản lý Video Học Tập
+# EduDrive – Hệ thống học video bảo mật
 
-## Tổng quan
-EduDrive là web app quản lý và xem video học tập từ Google Drive, hỗ trợ multi-account Drive storage.
+## Tổng quan dự án
 
-**Tính năng chính:**
-- 🔐 Đăng nhập bảo mật (JWT + cookie)
-- 📚 Quản lý khóa học → chương → bài học
-- ▶️ Xem video Google Drive trực tiếp (không cần tải xuống)
-- 🔒 Ẩn link Drive hoàn toàn (Drive ID không bao giờ lộ ra frontend)
-- ✅ Đánh dấu bài học đã xem / tiến độ học tập
-- 👑 Admin panel: quản lý nội dung, người dùng, import hàng loạt
-- 📱 Responsive design (mobile-friendly)
+**EduDrive** là nền tảng học video trực tuyến bảo mật, xây dựng trên Cloudflare Pages + Hono (TypeScript).
+
+- Phát video từ Google Drive và/hoặc YouTube mà **ẩn hoàn toàn nguồn video** khỏi người dùng  
+- Không có nút tải xuống, không lộ Drive ID, không lộ YouTube ID  
+- Token JWT ngắn hạn (4h) bảo vệ mọi truy cập  
+
+---
 
 ## URLs
-- **Production**: https://edudrive-8ii.pages.dev
-- **Local Dev**: http://localhost:3000
 
-## Tài khoản mặc định
-| Tên đăng nhập | Mật khẩu | Vai trò |
-|---|---|---|
-| admin | admin123 | 👑 Quản trị viên |
-| viewer | viewer123 | 👤 Học viên |
+- **Production**: https://hoc-ai.pages.dev  
+- **Cloudflare Project**: `hoc-ai`
 
-> ⚠️ Hãy đổi mật khẩu admin ngay sau khi đăng nhập lần đầu!
+---
 
-## API Endpoints
-| Method | Path | Mô tả |
-|---|---|---|
-| POST | `/api/auth/login` | Đăng nhập |
-| GET | `/api/auth/me` | Thông tin user hiện tại |
-| GET | `/api/courses` | Danh sách khóa học |
-| GET | `/api/courses/:id/chapters` | Danh sách chương |
-| GET | `/api/chapters/:id/videos` | Danh sách bài học |
-| GET | `/api/video/:id/token` | Lấy token bảo mật để xem video |
-| GET | `/api/video/embed/:token` | Embed video player (ẩn Drive ID) |
-| POST | `/api/videos/:id/watched` | Đánh dấu đã xem |
+## Tính năng đã hoàn thiện
 
-## Cấu trúc Data
+| Tính năng | Mô tả |
+|-----------|-------|
+| ✅ Stream proxy Drive | Phát video Google Drive trực tiếp qua worker, hỗ trợ Range requests (>4GB) |
+| ✅ Custom video player | Ẩn native controls, PiP, download button; custom controls bar |
+| ✅ Autoplay muted | Vượt autoplay policy của browser; unmute sau khi phát |
+| ✅ Click-to-play fallback | Hiện nút ▶ khi autoplay bị chặn |
+| ✅ YouTube backup | Phát từ YouTube khi Drive lỗi; ẩn YT Video ID hoàn toàn |
+| ✅ YouTube-only video | Video chỉ cần YouTube link (không cần Drive) |
+| ✅ Drive-only video | Video chỉ cần Drive ID (không cần YouTube) |
+| ✅ Cả hai nguồn | Drive ưu tiên, YouTube tự động backup khi Drive lỗi |
+| ✅ 3-tier fallback | Drive stream → Drive preview iframe → YouTube iframe |
+| ✅ Admin panel | Quản lý khoá học / chương / video / người dùng |
+| ✅ JWT auth | Đăng nhập, phân quyền admin/viewer |
+| ✅ Cloudflare D1 | SQLite database, migrations, seed data |
+| ✅ Import hàng loạt | Import JSON danh sách video |
+
+---
+
+## Quy tắc phát video
+
+| Cấu hình video | Hành vi |
+|----------------|---------|
+| Chỉ Drive ID | Stream Drive → Drive preview iframe → hiện lỗi |
+| Chỉ YouTube link | Phát YouTube ngay (bỏ qua phase Drive) |
+| Cả hai | Drive ưu tiên → tự động fallback YouTube khi Drive lỗi |
+
+> **Bắt buộc**: Video phải có ít nhất 1 nguồn (Drive hoặc YouTube).
+
+---
+
+## Kiến trúc dữ liệu
+
+### Bảng `videos`
+```sql
+id           INTEGER PRIMARY KEY
+chapter_id   INTEGER (FK → chapters)
+title        TEXT NOT NULL
+drive_file_id TEXT DEFAULT NULL  -- nullable: video chỉ YouTube không cần Drive
+youtube_id   TEXT DEFAULT NULL   -- nullable: video chỉ Drive không cần YouTube
+duration     TEXT
+sort_order   INTEGER DEFAULT 0
+is_active    INTEGER DEFAULT 1
 ```
-Course (Khóa học)
-  └── Chapter (Chương)
-        └── Video (Bài học)
-              └── drive_file_id (ẩn, chỉ backend biết)
+
+### Luồng bảo mật
+```
+Client → /api/video/:id/token → JWT(fileId, youtubeId, exp=4h)
+Client → /api/video/embed/:token → HTML player (ẩn IDs)
+  ├─ Phase 1: <video> /api/video/stream/:token (Drive proxy)
+  ├─ Phase 2: <iframe> /api/video/stream/:token?mode=p1/p2/p3 (Drive preview)
+  └─ Phase 3: <iframe> /api/video/yt/:token → server inject YT embed
 ```
 
-## Storage
-- **Database**: Cloudflare D1 (SQLite) — ID: `1645cd69-80fe-4883-9bd9-3999223af61e`
-- **Auth**: JWT tokens + HTTP-only cookies
-- **Video**: Google Drive embed (token-based proxy)
+---
 
-## Bảo mật
-- Drive File ID **không bao giờ** được gửi xuống frontend
-- Video được phát qua backend proxy với token có thời hạn 2 giờ
-- Không có nút/link nào dẫn thẳng đến Google Drive
-- Context menu bị chặn trên trang xem video
+## Cấu trúc thư mục
 
-## Fix video >100MB
-Video lớn >100MB trên Google Drive thường bị chặn play. EduDrive giải quyết bằng:
-1. Dùng URL strategy: `/preview?rm=minimal` (tắt toolbar Drive)
-2. Fallback sang `/preview` tiêu chuẩn
-3. Fallback sang `?usp=sharing&rm=minimal`
-4. Fallback sang `docs.google.com` domain
-5. Timeout 12s mỗi lần thử, tự động chuyển strategy
+```
+webapp/
+├── src/index.tsx          # Backend API + embed player (Hono + TypeScript)
+├── public/static/
+│   ├── app.js             # Frontend SPA (viewer + admin)
+│   └── style.css          # CSS styles
+├── migrations/
+│   ├── 0001_init.sql       # Schema gốc
+│   ├── 0002_fix_passwords.sql
+│   ├── 0003_add_youtube_id.sql
+│   └── 0004_nullable_drive_file_id.sql  # drive_file_id nullable
+├── seed.sql               # Dữ liệu mẫu
+├── wrangler.jsonc         # Cloudflare config
+├── package.json
+├── tsconfig.json
+├── vite.config.ts
+└── ecosystem.config.cjs   # PM2 config (dev sandbox)
+```
 
-## Tech Stack
-- **Backend**: Hono + TypeScript trên Cloudflare Workers
-- **Database**: Cloudflare D1 (SQLite)
-- **Frontend**: Vanilla JS SPA
-- **CSS**: Custom dark theme (không dùng Tailwind)
-- **Icons**: FontAwesome 6.5
-- **HTTP**: Axios
-- **Deploy**: Cloudflare Pages
+---
+
+## Hướng dẫn sử dụng
+
+### Đăng nhập
+- Truy cập `/login`
+- Tài khoản mặc định: `admin` / `admin123`
+
+### Thêm video (Admin)
+1. Vào Admin Panel → Khoá học → Chương → Thêm video
+2. Điền tên bài học
+3. **Google Drive** (tùy chọn): paste link Drive hoặc File ID
+4. **YouTube** (tùy chọn): paste link YouTube hoặc Video ID 11 ký tự
+5. Phải có ít nhất 1 trong 2 nguồn
+
+### Import hàng loạt
+```json
+[
+  {"title": "Bài 1", "drive_file_id": "DRIVE_ID", "youtube_id": "YT_ID_backup", "duration": "10:30"},
+  {"title": "Bài 2 (YouTube only)", "drive_file_id": "", "youtube_id": "https://youtu.be/VIDEO_ID"},
+  {"title": "Bài 3 (Drive only)", "drive_file_id": "DRIVE_ID", "youtube_id": ""}
+]
+```
+
+---
+
+## Triển khai local
+
+```bash
+# 1. Giải nén và cài dependencies
+tar -xzf hoc-ai-source-*.tar.gz
+cd webapp && npm install
+
+# 2. Tạo file env local
+cat > .dev.vars <<'EOF'
+JWT_SECRET=edudrive-default-secret-2024
+EOF
+
+# 3. Apply migrations local
+npx wrangler d1 migrations apply hoc-ai --local
+
+# 4. Seed data
+npx wrangler d1 execute hoc-ai --local --file=./seed.sql
+
+# 5. Build + run
+npm run build
+npx wrangler pages dev dist --d1=hoc-ai --local --port 3000
+```
+
+---
 
 ## Deploy lên Cloudflare Pages
 
-### Yêu cầu
-1. Cloudflare API token với quyền: Pages Edit, D1 Edit, Workers Scripts Edit
-2. D1 database đã tạo (ID: `1645cd69-80fe-4883-9bd9-3999223af61e`)
-
-### Lệnh deploy
 ```bash
-export CLOUDFLARE_API_TOKEN="your-token-here"
+# 1. Build
 npm run build
-npx wrangler pages deploy dist --project-name edudrive --commit-dirty=true
+
+# 2. Deploy pages
+npx wrangler pages deploy dist --project-name hoc-ai
+
+# 3. Apply migration production
+npx wrangler d1 migrations apply hoc-ai --remote
+
+# 4. Set JWT secret
+npx wrangler pages secret put JWT_SECRET --project-name hoc-ai
 ```
-
-### Variables & Secrets
-```bash
-# JWT Secret (quan trọng!)
-npx wrangler pages secret put JWT_SECRET --project-name edudrive
-```
-
-## Phát triển Local
-```bash
-# Cài dependencies
-npm install
-
-# Apply migrations (lần đầu)
-npx wrangler d1 migrations apply edudrive-production --local
-
-# Start local dev server
-npm run build
-pm2 start ecosystem.config.cjs
-
-# Xem logs
-pm2 logs edudrive --nostream
-```
-
-## Cập nhật gần đây (v2.0)
-- ✨ Redesign UI với dark theme mới (blue-indigo palette)
-- 🎨 Stat cards, welcome hero, improved video cards
-- 🔧 Enhanced video embed với 4 fallback strategies cho video >100MB
-- 🔒 Xóa hoàn toàn link Drive khỏi frontend
-- 📱 Cải thiện responsive mobile
-- 🛡️ Axios interceptor auto-logout khi hết phiên
 
 ---
-*Last updated: April 2026*
+
+## Tech Stack
+
+| Layer | Công nghệ |
+|-------|-----------|
+| Runtime | Cloudflare Workers (Edge) |
+| Backend | Hono v4 + TypeScript |
+| Database | Cloudflare D1 (SQLite) |
+| Frontend | Vanilla JS + Tailwind CSS (CDN) |
+| Auth | JWT (HMAC-SHA256, custom implementation) |
+| Build | Vite + @hono/vite-cloudflare-pages |
+| Dev | Wrangler + PM2 |
+
+---
+
+## Lần cập nhật gần nhất
+
+**2026-04-16** – Fix YouTube playback + Drive optional:
+- YouTube-only video phát được (không cần Drive)
+- Drive-only video không bị ảnh hưởng
+- Iframe sandbox attributes sửa để YouTube embed hoạt động
+- Admin form: cả 2 field đều optional, validation phía client + server
+- Migration 0004: `drive_file_id` nullable
