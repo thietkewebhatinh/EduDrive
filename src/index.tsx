@@ -220,17 +220,70 @@ app.get('/api/video/embed/:token', async (c) => {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,sans-serif}
-#wrap{width:100%;height:100%;position:relative}
+html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;user-select:none;-webkit-user-select:none}
 
-/* HTML5 video player */
-#vid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;z-index:2}
+#wrap{width:100%;height:100%;position:relative;background:#000}
 
-/* Fallback iframe player */
+/* ── Video element (NO native controls) ── */
+#vid{
+  position:absolute;inset:0;width:100%;height:100%;
+  object-fit:contain;display:none;z-index:2;
+  /* Ẩn mọi shadow DOM controls của browser */
+  -webkit-media-controls:none!important;
+}
+/* CSS trick: ẩn pseudo-elements của browser video controls */
+#vid::-webkit-media-controls{display:none!important}
+#vid::-webkit-media-controls-enclosure{display:none!important}
+#vid::-webkit-media-controls-panel{display:none!important}
+#vid::-webkit-media-controls-play-button{display:none!important}
+#vid::-webkit-media-controls-overlay-play-button{display:none!important}
+#vid::-webkit-media-controls-fullscreen-button{display:none!important}
+#vid::--internal-media-controls-download-button{display:none!important}
+
+/* Fallback iframe */
 #frame{position:absolute;inset:0;width:100%;height:100%;border:none;opacity:0;transition:opacity .5s;z-index:2;display:none}
 
-/* Loading/error overlay */
-#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:linear-gradient(135deg,#04070f,#0b1323);z-index:10;transition:opacity .4s}
+/* ── Custom controls bar ── */
+#cbar{
+  position:absolute;bottom:0;left:0;right:0;
+  height:52px;z-index:8;
+  background:linear-gradient(transparent,rgba(0,0,0,.85));
+  display:none;align-items:center;gap:8px;padding:0 14px 6px;
+  opacity:0;transition:opacity .25s;
+}
+#wrap:hover #cbar{opacity:1}
+#cbar.show{display:flex}
+.cb-btn{width:34px;height:34px;background:none;border:none;cursor:pointer;color:#fff;display:flex;align-items:center;justify-content:center;border-radius:6px;transition:background .15s;flex-shrink:0}
+.cb-btn:hover{background:rgba(255,255,255,.15)}
+.cb-btn svg{width:18px;height:18px;fill:currentColor;pointer-events:none}
+#prog-wrap{flex:1;height:4px;background:rgba(255,255,255,.2);border-radius:2px;cursor:pointer;position:relative;margin:0 4px}
+#prog-buf{position:absolute;left:0;top:0;height:100%;background:rgba(255,255,255,.3);border-radius:2px;width:0}
+#prog-bar{position:absolute;left:0;top:0;height:100%;background:#3b82f6;border-radius:2px;width:0;transition:width .1s}
+#prog-wrap:hover{height:6px;margin-top:-1px}
+#time-txt{font-size:11px;color:rgba(255,255,255,.8);white-space:nowrap;min-width:70px;text-align:right}
+#vol-wrap{display:flex;align-items:center;gap:4px}
+#vol-sl{width:60px;height:3px;background:rgba(255,255,255,.3);border-radius:2px;cursor:pointer;appearance:none;-webkit-appearance:none;outline:none}
+#vol-sl::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;background:#fff;border-radius:50%;cursor:pointer}
+
+/* ── Shield layer (chặn click vào browser controls + right-click) ── */
+#shield{
+  position:absolute;
+  /* Phủ toàn bộ trừ dải controls custom ở dưới */
+  inset:0 0 52px 0;
+  z-index:7;
+  cursor:default;
+  /* Trong suốt nhưng chặn được click */
+  background:transparent;
+  -webkit-tap-highlight-color:transparent;
+}
+
+/* ── Loading overlay ── */
+#overlay{
+  position:absolute;inset:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+  background:linear-gradient(135deg,#04070f,#0b1323);
+  z-index:10;transition:opacity .4s;
+}
 .logo{width:52px;height:52px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#6366f1);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(79,142,247,.4)}
 .logo svg{width:22px;height:22px;fill:#fff}
 .spin{width:40px;height:40px;border:3px solid rgba(79,142,247,.15);border-top-color:#4f8ef7;border-radius:50%;animation:spin .7s linear infinite}
@@ -252,6 +305,8 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
 </head>
 <body>
 <div id="wrap">
+
+  <!-- Loading overlay -->
   <div id="overlay">
     <div class="logo"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
     <div class="spin" id="spin"></div>
@@ -265,18 +320,60 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
     </div>
   </div>
 
-  <!-- HTML5 video player (primary) -->
+  <!-- HTML5 video (NO controls attr - dùng custom controls) -->
   <video id="vid"
-    controls
-    controlsList="nodownload noremoteplayback"
     disablePictureInPicture
+    disableRemotePlayback
     playsinline
     preload="metadata"
     oncanplay="onVidReady()"
-    onerror="onVidError()">
+    onerror="onVidError()"
+    x-webkit-airplay="deny">
   </video>
 
-  <!-- Drive iframe fallback (for files that can't be proxied) -->
+  <!-- Shield: chặn browser native controls & right-click trên vùng video -->
+  <div id="shield"
+    onclick="shieldClick(event)"
+    ondblclick="shieldDblClick()"
+    oncontextmenu="return false"
+    ondragstart="return false"
+    ontouchstart="return false">
+  </div>
+
+  <!-- Custom controls bar -->
+  <div id="cbar">
+    <!-- Play/Pause -->
+    <button class="cb-btn" id="btn-play" onclick="togglePlay()" title="Phát/Dừng">
+      <svg id="ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      <svg id="ico-pause" viewBox="0 0 24 24" style="display:none"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+    </button>
+
+    <!-- Progress bar -->
+    <div id="prog-wrap" onmousedown="seekStart(event)" ontouchstart="seekTouch(event)">
+      <div id="prog-buf"></div>
+      <div id="prog-bar"></div>
+    </div>
+
+    <!-- Time -->
+    <div id="time-txt">0:00 / 0:00</div>
+
+    <!-- Volume -->
+    <div id="vol-wrap">
+      <button class="cb-btn" id="btn-mute" onclick="toggleMute()" title="Tắt/Bật tiếng">
+        <svg id="ico-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
+        <svg id="ico-mute" viewBox="0 0 24 24" style="display:none"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+      </button>
+      <input id="vol-sl" type="range" min="0" max="1" step="0.05" value="1" oninput="setVol(this.value)" title="Âm lượng">
+    </div>
+
+    <!-- Fullscreen (chỉ full trong app, không expose tab mới) -->
+    <button class="cb-btn" id="btn-fs" onclick="toggleFS()" title="Toàn màn hình">
+      <svg id="ico-fs" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+      <svg id="ico-exit-fs" viewBox="0 0 24 24" style="display:none"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
+    </button>
+  </div>
+
+  <!-- Drive iframe fallback -->
   <iframe id="frame"
     allow="autoplay; fullscreen; encrypted-media"
     allowfullscreen
@@ -284,44 +381,22 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
     onload="onFrameLoad()"
     onerror="onFrameError()">
   </iframe>
+
 </div>
 <script>
-// Stream proxy URL — fileId hoàn toàn ẩn khỏi client
 const PROXY = '${streamProxyUrl}';
-// Fallback preview strategies cho file lớn (không chứa fileId trong URL gửi tới client)
-// Các URL này được backend tạo từ token, không lộ fileId
-const PREVIEWS = [
-  PROXY + '?mode=preview1&_t=' + Date.now(),
-  PROXY + '?mode=preview2&_t=' + Date.now(),
-];
 
-let phase = 'video'; // 'video' | 'iframe'
-let frameIdx = 0;
-let frameLoaded = false;
-let frameTimer = null;
+let phase = 'video';
+let frameIdx = 0, frameLoaded = false, frameTimer = null;
 let vidOk = false;
+let isSeeking = false;
 const FRAME_TIMEOUT = 15000;
 
 function $id(i){return document.getElementById(i)}
 function setStatus(m){const e=$id('status');if(e)e.innerHTML=m}
+function hideOverlay(){const o=$id('overlay');o.style.opacity='0';setTimeout(()=>{o.style.display='none'},400)}
 
-function showOverlay(){
-  const o=$id('overlay');
-  o.style.display='flex';o.style.opacity='1';
-}
-function hideOverlay(){
-  const o=$id('overlay');
-  o.style.opacity='0';
-  setTimeout(()=>{o.style.display='none'},400);
-}
-function showErr(msg){
-  $id('spin').style.display='none';
-  $id('status').style.display='none';
-  $id('err-box').style.display='flex';
-  $id('errmsg').textContent=msg||'Video không thể phát. Vui lòng thử lại.';
-}
-
-// ─── Phase 1: Try HTML5 <video> with stream proxy ───
+// ── Phase 1: HTML5 <video> với stream proxy ──
 function startVideo(){
   phase='video'; vidOk=false;
   setStatus('Đang tải video<span class="dots"><span>.</span><span>.</span><span>.</span></span>');
@@ -331,95 +406,210 @@ function startVideo(){
   setTimeout(()=>{
     v.src=PROXY+'?_t='+Date.now();
     v.load();
-    // Nếu sau 20s vẫn chưa canplay → chuyển sang iframe fallback
     setTimeout(()=>{if(!vidOk)fallbackToIframe();},20000);
   },100);
 }
 
 function onVidReady(){
-  if(vidOk)return;
-  vidOk=true;
-  const v=$id('vid');
-  v.style.display='block';
+  if(vidOk)return; vidOk=true;
+  $id('vid').style.display='block';
+  $id('cbar').classList.add('show');
+  // Điều chỉnh shield để không che controls bar
+  $id('shield').style.bottom='52px';
   hideOverlay();
-  v.play().catch(()=>{});
+  syncControls();
+  $id('vid').play().catch(()=>{});
 }
 
 function onVidError(){
   if(vidOk)return;
-  // Video tag failed (e.g. CORS, codec) → try iframe
   fallbackToIframe();
 }
 
-// ─── Phase 2: Iframe fallback với Drive preview ───
+// ── Phase 2: Iframe fallback ──
 function fallbackToIframe(){
   if(phase==='iframe')return;
   phase='iframe';
-  $id('vid').style.display='none';
-  $id('vid').src='';
+  $id('vid').style.display='none'; $id('vid').src='';
+  $id('cbar').classList.remove('show');
+  $id('shield').style.bottom='0';
   frameIdx=0; frameLoaded=false;
   setStatus('Đang kết nối<span class="dots"><span>.</span><span>.</span><span>.</span></span>');
   loadFrame(0);
 }
 
-function getFrameUrls(){
-  // Các URL preview — backend sẽ redirect, không lộ fileId
-  // Dùng chính proxy endpoint với param mode để backend trả đúng URL
-  return [
+function loadFrame(i){
+  clearTimeout(frameTimer);
+  const urls=[
     PROXY+'?mode=p1&_t='+Date.now(),
     PROXY+'?mode=p2&_t='+Date.now(),
     PROXY+'?mode=p3&_t='+Date.now(),
   ];
-}
-
-function loadFrame(i){
-  clearTimeout(frameTimer);
-  const urls=getFrameUrls();
-  if(i>=urls.length){showErr('Video không thể phát. File cần được chia sẻ công khai để xem được.');return;}
+  if(i>=urls.length){
+    $id('spin').style.display='none';
+    $id('status').style.display='none';
+    $id('err-box').style.display='flex';
+    $id('errmsg').textContent='Video không thể phát. File cần được chia sẻ công khai để xem được.';
+    return;
+  }
   const f=$id('frame');
-  f.style.display='block';
-  f.style.opacity='0';
-  f.src='';
+  f.style.display='block'; f.style.opacity='0'; f.src='';
   setTimeout(()=>{
     f.src=urls[i];
-    frameTimer=setTimeout(()=>{
-      if(!frameLoaded){frameIdx++;loadFrame(frameIdx);}
-    },FRAME_TIMEOUT);
+    frameTimer=setTimeout(()=>{if(!frameLoaded){frameIdx++;loadFrame(frameIdx);}},FRAME_TIMEOUT);
   },80);
 }
 
 function onFrameLoad(){
   clearTimeout(frameTimer);
-  if(frameLoaded)return;
-  frameLoaded=true;
-  const f=$id('frame');
-  f.style.opacity='1';
+  if(frameLoaded)return; frameLoaded=true;
+  $id('frame').style.opacity='1';
   hideOverlay();
 }
-
-function onFrameError(){
-  if(frameLoaded)return;
-  frameIdx++;
-  loadFrame(frameIdx);
-}
+function onFrameError(){if(!frameLoaded){frameIdx++;loadFrame(frameIdx);}}
 
 function retry(){
-  showOverlay();
-  $id('spin').style.display='block';
-  $id('status').style.display='block';
+  const o=$id('overlay'); o.style.display='flex'; o.style.opacity='1';
+  $id('spin').style.display='block'; $id('status').style.display='block';
   $id('err-box').style.display='none';
-  frameLoaded=false; vidOk=false;
-  phase='video';
-  $id('frame').style.display='none';
-  $id('frame').src='';
+  frameLoaded=false; vidOk=false; phase='video';
+  $id('frame').style.display='none'; $id('frame').src='';
   startVideo();
 }
 
-// Security
+// ── Custom controls ──
+function togglePlay(){
+  const v=$id('vid');
+  if(v.paused||v.ended){v.play().catch(()=>{});}else{v.pause();}
+  syncPlayBtn();
+}
+
+function syncPlayBtn(){
+  const v=$id('vid');
+  const paused=v.paused||v.ended;
+  $id('ico-play').style.display=paused?'block':'none';
+  $id('ico-pause').style.display=paused?'none':'block';
+}
+
+function syncControls(){
+  const v=$id('vid');
+  // Sync play/pause
+  syncPlayBtn();
+  // Sync progress
+  if(v.duration){
+    const pct=(v.currentTime/v.duration)*100;
+    $id('prog-bar').style.width=pct+'%';
+    // Buffer
+    if(v.buffered.length>0){
+      const bpct=(v.buffered.end(v.buffered.length-1)/v.duration)*100;
+      $id('prog-buf').style.width=bpct+'%';
+    }
+    // Time
+    $id('time-txt').textContent=fmtTime(v.currentTime)+' / '+fmtTime(v.duration);
+  }
+}
+
+function fmtTime(s){
+  if(!s||isNaN(s))return'0:00';
+  const m=Math.floor(s/60), ss=Math.floor(s%60);
+  return m+':'+(ss<10?'0':'')+ss;
+}
+
+// Seek
+function seekStart(e){
+  isSeeking=true;
+  seekTo(e);
+  const onMove=ev=>{if(isSeeking)seekTo(ev);};
+  const onUp=()=>{isSeeking=false;document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);};
+  document.addEventListener('mousemove',onMove);
+  document.addEventListener('mouseup',onUp);
+}
+function seekTouch(e){
+  seekTo(e.touches[0]);
+}
+function seekTo(e){
+  const v=$id('vid'); if(!v.duration)return;
+  const pw=$id('prog-wrap'); const r=pw.getBoundingClientRect();
+  const pct=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  v.currentTime=pct*v.duration;
+  syncControls();
+}
+
+// Volume
+function setVol(val){
+  const v=$id('vid'); v.volume=val; v.muted=(val==0);
+  $id('ico-vol').style.display=val==0?'none':'block';
+  $id('ico-mute').style.display=val==0?'block':'none';
+}
+function toggleMute(){
+  const v=$id('vid'); v.muted=!v.muted;
+  $id('ico-vol').style.display=v.muted?'none':'block';
+  $id('ico-mute').style.display=v.muted?'block':'none';
+  $id('vol-sl').value=v.muted?0:v.volume;
+}
+
+// Fullscreen — chỉ full trong #wrap, không mở tab mới
+function toggleFS(){
+  const wrap=$id('wrap');
+  if(!document.fullscreenElement&&!document.webkitFullscreenElement){
+    (wrap.requestFullscreen||wrap.webkitRequestFullscreen||wrap.mozRequestFullScreen||wrap.msRequestFullscreen).call(wrap);
+  } else {
+    (document.exitFullscreen||document.webkitExitFullscreen||document.mozCancelFullScreen||document.msExitFullscreen).call(document);
+  }
+}
+document.addEventListener('fullscreenchange',()=>{
+  const isFS=!!document.fullscreenElement;
+  $id('ico-fs').style.display=isFS?'none':'block';
+  $id('ico-exit-fs').style.display=isFS?'block':'none';
+});
+
+// Shield click → play/pause
+function shieldClick(e){
+  e.preventDefault(); e.stopPropagation();
+  if(vidOk) togglePlay();
+}
+function shieldDblClick(){
+  if(vidOk) toggleFS();
+}
+
+// Hook video events
+window.addEventListener('DOMContentLoaded',()=>{
+  const v=$id('vid');
+  v.addEventListener('timeupdate',syncControls);
+  v.addEventListener('play',syncPlayBtn);
+  v.addEventListener('pause',syncPlayBtn);
+  v.addEventListener('ended',syncPlayBtn);
+  // Chặn PiP từ mọi nguồn
+  v.addEventListener('enterpictureinpicture',e=>{e.preventDefault();try{document.exitPictureInPicture();}catch(err){}});
+  // Chặn lấy src qua các method khác
+  Object.defineProperty(v,'src',{set(val){HTMLVideoElement.prototype.src!=null&&(HTMLMediaElement.prototype.__defineSetter__?void 0:void 0);v.setAttribute('src',val);}});
+});
+
+// ── Chặn tất cả keyboard shortcuts liên quan đến download/PiP/open ──
+document.addEventListener('keydown',e=>{
+  // Chặn Ctrl+S (save), Ctrl+U (view source), Ctrl+Shift+I (devtools)
+  if(e.ctrlKey||e.metaKey){
+    if(['s','u','p'].includes(e.key.toLowerCase())) e.preventDefault();
+  }
+  // Space → toggle play
+  if(e.key===' '&&vidOk){e.preventDefault();togglePlay();}
+  // Arrow keys → seek 5s
+  if(e.key==='ArrowRight'&&vidOk){e.preventDefault();$id('vid').currentTime+=5;syncControls();}
+  if(e.key==='ArrowLeft'&&vidOk){e.preventDefault();$id('vid').currentTime-=5;syncControls();}
+  // M → mute
+  if(e.key==='m'||e.key==='M')if(vidOk)toggleMute();
+  // F → fullscreen
+  if(e.key==='f'||e.key==='F')if(vidOk)toggleFS();
+});
+
+// Chặn right-click, drag, chọn văn bản
 document.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('dragstart',e=>e.preventDefault());
+document.addEventListener('selectstart',e=>e.preventDefault());
 
-// Start
+// Chặn DevTools shortcut (F12)
+document.addEventListener('keydown',e=>{if(e.key==='F12')e.preventDefault();});
+
 startVideo();
 </script>
 </body>
