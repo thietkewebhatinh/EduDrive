@@ -129,22 +129,28 @@ app.get('/api/auth/me', authMiddleware, (c) => {
 
 // ─── API: Video Proxy (bảo mật - ẩn Drive ID) ───────────────────
 // Trả về token đã mã hóa, KHÔNG trả về drive_file_id/youtube_id trực tiếp
+// Hỗ trợ 3 trường hợp:
+//   1. Chỉ có Drive  → fileId có giá trị, youtubeId = null
+//   2. Chỉ có YouTube → fileId = null, youtubeId có giá trị
+//   3. Cả hai          → fileId có giá trị, youtubeId có giá trị (Drive ưu tiên, YT backup)
 app.get('/api/video/:id/token', authMiddleware, async (c) => {
   const id = c.req.param('id')
   const db = c.env?.DB
   const secret = c.env?.JWT_SECRET || 'edudrive-default-secret-2024'
-  let fileId: string
+  let fileId: string | null = null
   let youtubeId: string | null = null
   if (db) {
     const video = await db.prepare('SELECT drive_file_id, youtube_id FROM videos WHERE id=? AND is_active=1').bind(id).first() as any
     if (!video) return c.json({ error: 'Video not found' }, 404)
-    fileId = video.drive_file_id
+    fileId = video.drive_file_id || null
     youtubeId = video.youtube_id || null
+    // Phải có ít nhất 1 nguồn video
+    if (!fileId && !youtubeId) return c.json({ error: 'Video has no playable source' }, 404)
   } else {
     fileId = '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs'
   }
   // Tạo short-lived token chứa fileId + youtubeId (hết hạn sau 4 giờ)
-  // youtubeId được mã hóa trong JWT — client KHÔNG bao giờ thấy giá trị thô
+  // Cả hai giá trị được mã hóa trong JWT — client KHÔNG bao giờ thấy giá trị thô
   const videoToken = await createToken(
     { fileId, youtubeId, videoId: id, exp: Date.now() + 4 * 60 * 60 * 1000 },
     secret
@@ -238,15 +244,18 @@ app.get('/api/video/embed/:token', async (c) => {
   const token = c.req.param('token')
   const secret = c.env?.JWT_SECRET || 'edudrive-default-secret-2024'
   const payload = await verifyToken(token, secret)
-  if (!payload || !payload.fileId) return c.text('Invalid token', 403)
+  // Hợp lệ khi có ít nhất 1 nguồn: fileId (Drive) hoặc youtubeId (YouTube)
+  if (!payload) return c.text('Invalid token', 403)
+  if (!payload.fileId && !payload.youtubeId) return c.text('No video source in token', 403)
   if (Date.now() > payload.exp) return c.text('Token expired', 403)
 
-  const fileId = payload.fileId
+  const fileId = payload.fileId || null
+  const hasDrive = !!(fileId)
   // youtubeId được lấy từ JWT payload — KHÔNG bao giờ để lộ ra HTML raw
-  // Nếu có YouTube backup, ta gửi xuống qua một endpoint riêng /api/video/yt/:token
+  // Nếu có YouTube, ta gửi xuống qua endpoint riêng /api/video/yt/:token
   const hasYoutube = !!(payload.youtubeId)
-  // Dùng stream proxy endpoint — ẩn fileId hoàn toàn
-  const streamProxyUrl = `/api/video/stream/${token}`
+  // Stream proxy endpoint — ẩn fileId hoàn toàn (chỉ dùng khi có Drive)
+  const streamProxyUrl = hasDrive ? `/api/video/stream/${token}` : ''
   // YouTube embed endpoint — ẩn youtubeId hoàn toàn (chỉ dùng token)
   const ytProxyUrl = hasYoutube ? `/api/video/yt/${token}` : ''
 
@@ -432,9 +441,11 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
   </iframe>
 
   <!-- YouTube iframe fallback - phase 3 (youtubeId ẩn trong token, KHÔNG lộ ra HTML) -->
+  <!-- sandbox cần allow-scripts + allow-same-origin để ytframe con load YouTube embed -->
   <iframe id="ytframe"
-    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+    allow="autoplay; fullscreen; encrypted-media"
     allowfullscreen
+    sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"
     style="position:absolute;inset:0;width:100%;height:100%;border:none;opacity:0;transition:opacity .5s;z-index:2;display:none"
     onload="onYtLoad()"
     onerror="onYtError()">
@@ -442,9 +453,10 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
 
 </div>
 <script>
-const PROXY    = '${streamProxyUrl}';
-const YT_PROXY = '${ytProxyUrl}';   // '' nếu không có YouTube backup
-const HAS_YT   = ${hasYoutube ? 'true' : 'false'};
+const PROXY    = '${streamProxyUrl}';  // '' nếu video chỉ có YouTube
+const YT_PROXY = '${ytProxyUrl}';      // '' nếu không có YouTube backup
+const HAS_DRIVE = ${hasDrive ? 'true' : 'false'};
+const HAS_YT    = ${hasYoutube ? 'true' : 'false'};
 
 let phase = 'video';    // 'video' | 'drive' | 'youtube'
 let frameIdx = 0, frameLoaded = false, frameTimer = null;
@@ -466,6 +478,19 @@ function hideOverlay(){
 
 // ─── Phase 1: HTML5 <video> via stream proxy ───────────────────────────────
 function startVideo(){
+  // Nếu video chỉ có YouTube (không có Drive), bỏ qua phase video/drive → thẳng YouTube
+  if(!HAS_DRIVE && HAS_YT){
+    fallbackToYoutube();
+    return;
+  }
+  // Nếu không có cả 2 nguồn (lỗi dữ liệu)
+  if(!HAS_DRIVE && !HAS_YT){
+    $id('spin').style.display='none';
+    $id('err-box').style.display='flex';
+    $id('errmsg').textContent='Video chưa có nguồn phát. Vui lòng liên hệ quản trị viên.';
+    return;
+  }
+
   phase='video'; vidOk=false; autoplayBlocked=false;
   clearTimeout(vidFallbackTimer);
   setStatus('Đang tải video<span class="dots"><span>.</span><span>.</span><span>.</span></span>');
@@ -560,11 +585,21 @@ function userPlay(){
 function onVidError(){
   if(vidOk) return;
   clearTimeout(vidFallbackTimer);
+  // Nếu không có Drive source → thẳng YouTube
+  if(!HAS_DRIVE){
+    fallbackToYoutube();
+    return;
+  }
   fallbackToIframe();
 }
 
 // ─── Phase 2: iframe fallback (Drive preview) ──────────────────────────────
 function fallbackToIframe(){
+  // Nếu không có Drive source → bỏ qua, thử YouTube
+  if(!HAS_DRIVE){
+    fallbackToYoutube();
+    return;
+  }
   if(phase==='iframe') return;
   phase='iframe';
   const v = $id('vid');
@@ -683,7 +718,7 @@ function retry(){
   f.style.display='none'; f.src='';
   const yt=$id('ytframe');
   yt.style.display='none'; yt.src='';
-  frameLoaded=false; ytLoaded=false; vidOk=false;
+  frameLoaded=false; ytLoaded=false; ytTimer=null; vidOk=false;
   phase='video';
   showOverlay();
   $id('spin').style.display='block';
@@ -851,20 +886,15 @@ app.get('/api/video/yt/:token', async (c) => {
   if (!ytId) return c.text('No YouTube backup for this video', 404)
 
   // Trả về HTML tối giản chứa YouTube iframe embed
-  // - modestbranding=1 → ẩn logo YouTube
   // - rel=0 → không hiện video liên quan
-  // - disablekb=1 → tắt keyboard shortcut của YouTube (tránh lộ URL qua shortcut)
   // - fs=1 → cho phép fullscreen
-  // - origin → hạn chế embed chỉ từ domain hoc-ai.pages.dev
-  const origin = new URL(c.req.url).origin
+  // - autoplay=1 → tự phát khi load
+  // QUAN TRỌNG: Không đặt &origin= để tránh YouTube block cross-origin iframe lồng nhau
   // Chia nhỏ URL params để obfuscate — JS nối lại runtime, không lộ trong HTML source
-  // Client chỉ thấy các mảnh vô nghĩa, không thể ghép lại thành video ID
-  const p1 = `https://www.youtube-nocookie.com/embed/`
-  const p2 = `?autoplay=1&rel=0&modestbranding=1&disablekb=1&fs=1`
-  const p3 = `&iv_load_policy=3&cc_load_policy=0&origin=${origin}&widget_referrer=${origin}&enablejsapi=0`
-  // Chia ytId thành 2 phần (không lộ ID nguyên vẹn trong một chỗ)
-  const ytPart1 = ytId.substring(0, 5)
-  const ytPart2 = ytId.substring(5)
+  // Chia ytId thành 3 phần để không lộ ID nguyên vẹn
+  const ytA = ytId.substring(0, 4)
+  const ytB = ytId.substring(4, 8)
+  const ytC = ytId.substring(8)
 
   const ytHtml = `<!DOCTYPE html>
 <html>
@@ -874,30 +904,29 @@ app.get('/api/video/yt/:token', async (c) => {
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;background:#000;overflow:hidden}
-#yf{width:100%;height:100%;border:none;display:block}
-#guard{position:fixed;inset:0;z-index:9999;background:transparent;pointer-events:none}
+#yf{width:100%;height:100%;border:none;display:block;position:absolute;inset:0}
 </style>
 </head>
 <body>
 <!-- iframe src được inject bằng JS — không xuất hiện trong HTML source -->
 <iframe id="yf"
-  allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-  allowfullscreen
-  referrerpolicy="strict-origin">
+  allow="autoplay; fullscreen; encrypted-media"
+  allowfullscreen>
 </iframe>
-<div id="guard"></div>
 <script>
 // Reconstruct URL at runtime — video ID không bao giờ tồn tại dưới dạng plain text trong DOM
 (function(){
-  var a='${p1}',b='${ytPart1}',c='${ytPart2}',d='${p2}',e='${p3}';
-  document.getElementById('yf').src = a+b+c+d+e;
+  var h='https://www.youtube-nocookie.com/embed/',
+      a='${ytA}',b='${ytB}',c='${ytC}',
+      p='?autoplay=1&rel=0&modestbranding=1&fs=1&iv_load_policy=3&cc_load_policy=0';
+  document.getElementById('yf').src = h+a+b+c+p;
 })();
-document.addEventListener('contextmenu',e=>e.preventDefault());
-document.addEventListener('dragstart',  e=>e.preventDefault());
-document.addEventListener('selectstart',e=>e.preventDefault());
-document.addEventListener('keydown',e=>{
+document.addEventListener('contextmenu',function(e){e.preventDefault();});
+document.addEventListener('dragstart',  function(e){e.preventDefault();});
+document.addEventListener('selectstart',function(e){e.preventDefault();});
+document.addEventListener('keydown',function(e){
   if(e.key==='F12') e.preventDefault();
-  if((e.ctrlKey||e.metaKey)&&['s','u','p'].includes(e.key.toLowerCase())) e.preventDefault();
+  if((e.ctrlKey||e.metaKey)&&['s','u','p'].indexOf(e.key.toLowerCase())>=0) e.preventDefault();
 });
 </script>
 </body>
@@ -1028,24 +1057,29 @@ app.get('/api/chapters/:chapterId/videos', authMiddleware, async (c) => {
 app.post('/api/chapters/:chapterId/videos', authMiddleware, adminMiddleware, async (c) => {
   const chapterId = c.req.param('chapterId')
   const { title, description, drive_file_id, youtube_id, duration, sort_order } = await c.req.json()
-  if (!title || !drive_file_id) return c.json({ error: 'Title and drive_file_id required' }, 400)
-  const db = c.env?.DB; if (!db) return c.json({ error: 'DB not configured' }, 500)
-  // Tách YouTube ID từ URL nếu paste link đầy đủ
+  if (!title) return c.json({ error: 'Title required' }, 400)
+  // Phải có ít nhất 1 nguồn video (Drive hoặc YouTube)
   const ytId = extractYoutubeId(youtube_id || null)
+  const driveId = drive_file_id?.trim() || null
+  if (!driveId && !ytId) return c.json({ error: 'Cần ít nhất 1 nguồn video: Google Drive ID hoặc YouTube link' }, 400)
+  const db = c.env?.DB; if (!db) return c.json({ error: 'DB not configured' }, 500)
   const result = await db.prepare(
     'INSERT INTO videos (chapter_id,title,description,drive_file_id,youtube_id,duration,sort_order) VALUES (?,?,?,?,?,?,?)'
-  ).bind(chapterId, title, description||null, drive_file_id, ytId||null, duration||null, sort_order||0).run()
+  ).bind(chapterId, title, description||null, driveId, ytId||null, duration||null, sort_order||0).run()
   return c.json({ id: result.meta.last_row_id, title })
 })
 
 app.put('/api/videos/:id', authMiddleware, adminMiddleware, async (c) => {
   const id = c.req.param('id')
   const { title, description, drive_file_id, youtube_id, duration, sort_order, is_active } = await c.req.json()
+  if (!title) return c.json({ error: 'Title required' }, 400)
   const db = c.env?.DB; if (!db) return c.json({ error: 'DB not configured' }, 500)
   // Tách YouTube ID từ URL nếu paste link đầy đủ
   const ytId = extractYoutubeId(youtube_id || null)
+  const driveId = drive_file_id?.trim() || null
+  if (!driveId && !ytId) return c.json({ error: 'Cần ít nhất 1 nguồn video: Google Drive ID hoặc YouTube link' }, 400)
   await db.prepare('UPDATE videos SET title=?,description=?,drive_file_id=?,youtube_id=?,duration=?,sort_order=?,is_active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?')
-    .bind(title, description, drive_file_id, ytId||null, duration, sort_order, is_active??1, id).run()
+    .bind(title, description||null, driveId, ytId||null, duration||null, sort_order||0, is_active??1, id).run()
   return c.json({ success: true })
 })
 

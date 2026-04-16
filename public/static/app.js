@@ -990,9 +990,13 @@ function renderImport() {
       <p>Paste JSON danh sách video để import nhanh vào một chương</p>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Định dạng JSON:</div>
       <div class="code-block">[
-  {"title": "Bài 1: Giới thiệu", "drive_file_id": "DRIVE_FILE_ID", "youtube_id": "YOUTUBE_ID_hoặc_để_trống", "duration": "10:30"},
-  {"title": "Bài 2: Cài đặt", "drive_file_id": "DRIVE_FILE_ID", "youtube_id": "", "duration": "15:00"}
+  {"title": "Bài 1 (Drive)", "drive_file_id": "DRIVE_FILE_ID", "youtube_id": "YT_ID_backup", "duration": "10:30"},
+  {"title": "Bài 2 (YouTube only)", "drive_file_id": "", "youtube_id": "https://youtu.be/VIDEO_ID", "duration": "15:00"},
+  {"title": "Bài 3 (Drive only)", "drive_file_id": "DRIVE_FILE_ID", "youtube_id": "", "duration": "08:45"}
 ]</div>
+      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 8px">
+        drive_file_id và youtube_id đều <b>không bắt buộc</b>, nhưng phải có ít nhất 1 nguồn.
+      </p>
       <div class="modal-form-group">
         <label class="modal-label">Chọn chương đích</label>
         <select id="imp-chapter" class="form-input-dark">
@@ -1001,7 +1005,7 @@ function renderImport() {
       </div>
       <div class="modal-form-group">
         <label class="modal-label">Dữ liệu JSON</label>
-        <textarea id="imp-json" class="form-input-dark" rows="6" placeholder='[{"title":"...","drive_file_id":"DRIVE_ID","youtube_id":"YT_ID_hoặc_link","duration":"10:30"}]'></textarea>
+        <textarea id="imp-json" class="form-input-dark" rows="6" placeholder='[{"title":"...","drive_file_id":"DRIVE_ID hoặc bỏ trống","youtube_id":"YT_link hoặc bỏ trống","duration":"10:30"}]'></textarea>
       </div>
       <button class="btn btn-primary btn-sm" onclick="importVideos()"><i class="fas fa-file-import"></i> Import</button>
       <div id="imp-result" class="hidden" style="margin-top:12px"></div>
@@ -1217,29 +1221,31 @@ async function deleteChapter(id, courseId) {
 }
 
 function modalVideo(chapterId, id = null, existing = null) {
-  const ytVal = existing?.youtube_id || ''
+  const ytVal    = existing?.youtube_id    || ''
+  const driveVal = existing?.drive_file_id || ''
   openModal(`
     <div class="modal-header">
       <h3>${id?'Sửa video':'Thêm video mới'}</h3>
       <button class="modal-close" onclick="closeModal()"><i class="fas fa-times"></i></button>
     </div>
-    <form onsubmit="saveVideo(event,${chapterId},${id})">
+    <form onsubmit="saveVideo(event,${chapterId},${id||'null'})">
       <div class="modal-form-group">
         <label class="modal-label">Tên bài học *</label>
         <input name="title" class="form-input-dark w-full" required placeholder="VD: Bài 1: Giới thiệu"
           value="${escHtml(existing?.title||'')}">
       </div>
 
-      <!-- ── Google Drive ── -->
+      <!-- ── Google Drive (tùy chọn) ── -->
       <div class="modal-form-group">
         <label class="modal-label">
           <i class="fab fa-google-drive" style="color:#4285f4;margin-right:5px"></i>
-          Google Drive File ID hoặc Link *
+          Google Drive File ID hoặc Link
+          <span style="font-size:11px;color:var(--text-muted);font-weight:400;margin-left:6px">(không bắt buộc)</span>
         </label>
         <div style="display:flex;gap:8px">
-          <input name="drive_file_id" class="form-input-dark" style="flex:1" required
+          <input name="drive_file_id" class="form-input-dark" style="flex:1"
             placeholder="Paste link Drive hoặc File ID" oninput="autoExtract(this)"
-            value="${escHtml(existing?.drive_file_id||'')}">
+            value="${escHtml(driveVal)}">
           <button type="button" class="btn btn-secondary btn-sm" onclick="previewDrive()" title="Xem thử Drive">
             <i class="fas fa-eye"></i>
           </button>
@@ -1249,27 +1255,36 @@ function modalVideo(chapterId, id = null, existing = null) {
         </p>
       </div>
 
-      <!-- ── YouTube Backup ── -->
+      <!-- ── YouTube (tùy chọn) ── -->
       <div class="modal-form-group">
         <label class="modal-label">
           <i class="fab fa-youtube" style="color:#ff0000;margin-right:5px"></i>
           YouTube Link hoặc Video ID
-          <span style="font-size:11px;color:var(--text-muted);font-weight:400;margin-left:6px">(tùy chọn – dùng làm backup khi Drive lỗi)</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:400;margin-left:6px">(không bắt buộc)</span>
         </label>
         <div style="display:flex;gap:8px">
           <input name="youtube_id" class="form-input-dark" style="flex:1" id="yt-inp"
-            placeholder="https://youtu.be/... hoặc Video ID" oninput="autoExtractYt(this)"
+            placeholder="https://youtu.be/... hoặc ID 11 ký tự" oninput="autoExtractYt(this)"
             value="${escHtml(ytVal)}">
           <button type="button" class="btn btn-secondary btn-sm" onclick="previewYoutube()" title="Xem thử YouTube">
             <i class="fab fa-youtube"></i>
           </button>
         </div>
         <p style="font-size:11px;color:var(--text-muted);margin-top:4px">
-          Hỗ trợ: youtu.be/ID · youtube.com/watch?v=ID · Shorts · Live · ID thuần
+          Hỗ trợ: youtu.be/ID · watch?v=ID · Shorts · Live · ID 11 ký tự thuần
         </p>
       </div>
 
-      <!-- Preview area (Drive hoặc YouTube) -->
+      <!-- Lưu ý nguồn video -->
+      <div style="background:rgba(99,102,241,.12);border:1px solid rgba(99,102,241,.3);border-radius:6px;padding:10px 12px;margin-bottom:14px;font-size:12px;color:var(--text-muted);line-height:1.6">
+        <b style="color:var(--accent)">Quy tắc phát:</b><br>
+        • Chỉ Drive → phát Drive (stream + preview fallback)<br>
+        • Chỉ YouTube → phát YouTube ngay<br>
+        • Cả hai → Drive ưu tiên, YouTube tự động backup khi Drive lỗi<br>
+        • Phải có <b>ít nhất một</b> trong hai nguồn
+      </div>
+
+      <!-- Preview area -->
       <div id="video-preview" class="hidden"
         style="margin-bottom:14px;border-radius:var(--radius-sm);overflow:hidden;position:relative;padding-top:30%">
         <iframe id="preview-frame" src=""
@@ -1304,7 +1319,6 @@ function modalVideo(chapterId, id = null, existing = null) {
       </div>
     </form>`)
 }
-
 // Auto-extract Google Drive File ID khi paste link
 function autoExtract(inp) {
   const v = inp.value.trim()
@@ -1366,22 +1380,29 @@ function previewYoutube() {
 async function saveVideo(e, chapterId, id) {
   e.preventDefault()
   const f = e.target
+  const driveId = f.drive_file_id?.value?.trim() || null
+  const ytRaw   = f.youtube_id?.value?.trim()   || null
+  // Client-side validation: cần ít nhất 1 nguồn
+  if (!driveId && !ytRaw) {
+    toast('Cần nhập ít nhất Google Drive ID hoặc YouTube link', 'error')
+    return
+  }
   const data = {
-    title: f.title.value,
-    drive_file_id: f.drive_file_id.value.trim(),
-    youtube_id: f.youtube_id?.value?.trim() || null,
-    duration: f.duration.value || null,
-    description: f.description.value,
-    sort_order: +f.sort_order.value || 0
+    title:         f.title.value,
+    drive_file_id: driveId,
+    youtube_id:    ytRaw,
+    duration:      f.duration.value || null,
+    description:   f.description.value || null,
+    sort_order:    +f.sort_order.value || 0
   }
   try {
-    if (id) await apiPut(`/api/videos/${id}`, data)
-    else     await apiPost(`/api/chapters/${chapterId}/videos`, data)
+    if (id && id !== 'null') await apiPut(`/api/videos/${id}`, data)
+    else                     await apiPost(`/api/chapters/${chapterId}/videos`, data)
     closeModal()
-    toast(id ? 'Đã cập nhật video' : 'Đã thêm video mới', 'success')
+    toast(id && id !== 'null' ? 'Đã cập nhật video' : 'Đã thêm video mới', 'success')
     const avl = document.getElementById(`avl-${chapterId}`)
     if (avl && !avl.classList.contains('hidden')) { avl.classList.add('hidden'); setTimeout(()=>toggleAdminVideos(chapterId),100) }
-  } catch (err) { toast(err.response?.data?.error || 'Lỗi lưu dữ liệu', 'error') }
+  } catch (err) { toast(err.response?.data?.error || err.message || 'Lỗi lưu dữ liệu', 'error') }
 }
 
 async function deleteVideo(id, chapterId) {
