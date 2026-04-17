@@ -284,19 +284,27 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
 #vid::-webkit-media-controls-current-time-display{display:none!important;-webkit-appearance:none}
 #vid::--internal-media-controls-download-button{display:none!important}
 
-/* Fallback iframe */
+/* Drive fallback iframe */
 #frame{position:absolute;inset:0;width:100%;height:100%;border:none;opacity:0;transition:opacity .5s;z-index:2;display:none}
+
+/* ── YouTube player wrapper ── */
+#yt-wrap{position:absolute;inset:0;display:none;z-index:2}
+/* ytframe chiếm toàn bộ #yt-wrap, shield nằm BÊN TRONG ytframe HTML */
+#ytframe{width:100%;height:100%;border:none;display:block;background:#000;position:absolute;inset:0}
+/* Controls bar nằm trên ytframe (z-index cao hơn, direct child của #wrap) */
 
 /* ── Custom controls bar ── */
 #cbar{
   position:absolute;bottom:0;left:0;right:0;
-  height:52px;z-index:10;
+  height:52px;z-index:15;
   background:linear-gradient(transparent,rgba(0,0,0,.9));
   display:none;align-items:center;gap:8px;padding:0 14px 6px;
   opacity:0;transition:opacity .3s;
 }
 #wrap:hover #cbar,#cbar:focus-within{opacity:1}
 #cbar.show{display:flex}
+/* YouTube phase: luôn hiện controls bar vì hover không bubble qua iframe */
+#cbar.show.yt-always{opacity:1!important}
 .cb-btn{width:34px;height:34px;background:none;border:none;cursor:pointer;color:#fff;display:flex;align-items:center;justify-content:center;border-radius:6px;transition:background .15s;flex-shrink:0}
 .cb-btn:hover{background:rgba(255,255,255,.18)}
 .cb-btn svg{width:18px;height:18px;fill:currentColor;pointer-events:none}
@@ -308,6 +316,9 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
 #vol-wrap{display:flex;align-items:center;gap:4px}
 #vol-sl{width:60px;height:3px;background:rgba(255,255,255,.3);border-radius:2px;cursor:pointer;appearance:none;-webkit-appearance:none;outline:none}
 #vol-sl::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;background:#fff;border-radius:50%;cursor:pointer}
+/* Tốc độ phát */
+#speed-sel{background:rgba(0,0,0,.5);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:5px;font-size:11px;padding:2px 4px;cursor:pointer;outline:none;min-width:44px;flex-shrink:0}
+#speed-sel option{background:#1e293b;color:#fff}
 
 /* ── Shield (blocks right-click/drag but lets clicks through to controls) ── */
 #shield{
@@ -315,6 +326,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
   cursor:pointer;background:transparent;
   -webkit-tap-highlight-color:transparent;
 }
+/* YouTube phase: outer shield ẩn đi (được xử lý bằng JS: style.display='none') */
 
 /* ── Big play button shown when autoplay blocked ── */
 #bigplay{
@@ -425,6 +437,16 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
       </button>
       <input id="vol-sl" type="range" min="0" max="1" step="0.05" value="1" oninput="setVol(this.value)" title="Âm lượng">
     </div>
+    <!-- Tốc độ phát (speed) -->
+    <select id="speed-sel" onchange="setSpeed(this.value)" title="Tốc độ phát">
+      <option value="0.5">0.5x</option>
+      <option value="0.75">0.75x</option>
+      <option value="1" selected>1x</option>
+      <option value="1.25">1.25x</option>
+      <option value="1.5">1.5x</option>
+      <option value="1.75">1.75x</option>
+      <option value="2">2x</option>
+    </select>
     <button class="cb-btn" id="btn-fs" onclick="toggleFS()" title="Toàn màn hình">
       <svg id="ico-fs" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
       <svg id="ico-exit-fs" viewBox="0 0 24 24" style="display:none"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
@@ -440,16 +462,17 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;font-family:sys
     onerror="onFrameError()">
   </iframe>
 
-  <!-- YouTube iframe fallback - phase 3 (youtubeId ẩn trong token, KHÔNG lộ ra HTML) -->
-  <!-- sandbox cần allow-scripts + allow-same-origin để ytframe con load YouTube embed -->
-  <iframe id="ytframe"
-    allow="autoplay; fullscreen; encrypted-media"
-    allowfullscreen
-    sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"
-    style="position:absolute;inset:0;width:100%;height:100%;border:none;opacity:0;transition:opacity .5s;z-index:2;display:none"
-    onload="onYtLoad()"
-    onerror="onYtError()">
-  </iframe>
+  <!-- YouTube player - phase 3 -->
+  <!-- ytframe loads /api/video/yt/:token (YouTube IFrame API + shield bên trong) -->
+  <!-- Shield ở bên TRONG ytframe HTML chặn click vào YouTube logo/link/button -->
+  <!-- postMessage 2 chiều: ytframe → parent (ytShieldClick/ytReady/ytState/ytTime) -->
+  <div id="yt-wrap">
+    <iframe id="ytframe"
+      allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+      allowfullscreen
+      sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-top-navigation-by-user-activation">
+    </iframe>
+  </div>
 
 </div>
 <script>
@@ -659,17 +682,110 @@ function onFrameError(){
 }
 
 // ─── Phase 3: YouTube iframe fallback (backup) ────────────────────────────
-// YT_PROXY là endpoint /api/video/yt/:token — server inject iframe src bảo mật
-// → client KHÔNG BAO GIỜ thấy YouTube video ID
+// ─── Phase 3: YouTube IFrame API via postMessage ──────────────────────────
+// YT_PROXY trả về HTML có YouTube embed với enablejsapi=1
+// Giao tiếp 2 chiều qua postMessage: parent→ytframe (lệnh) + ytframe→parent (state)
+// #yt-shield phủ lên iframe chặn MỌI click/hover vào YouTube UI (logo, link, button)
 let ytLoaded = false;
 let ytTimer  = null;
+let ytReady  = false;    // YT player đã sẵn sàng (nhận được 'ytReady' message)
+let ytPaused = true;     // trạng thái pause hiện tại
+let ytDur    = 0;        // tổng duration (giây)
+let ytCur    = 0;        // currentTime (giây)
+let ytTickId = null;     // setInterval để cập nhật progress bar
+
+// Gửi lệnh tới YouTube IFrame API trong ytframe
+function ytPostCmd(cmd, args){
+  const yt = $id('ytframe');
+  if(!yt || !yt.contentWindow) return;
+  try{
+    yt.contentWindow.postMessage(JSON.stringify({cmd, args}), '*');
+  }catch(_){}
+}
+
+// Nhận state từ YouTube player (postMessage từ ytframe)
+window.addEventListener('message', function(e){
+  if(phase!=='youtube') return;
+  let d;
+  try{ d = typeof e.data==='string' ? JSON.parse(e.data) : e.data; }catch(_){ return; }
+  if(!d || !d.type) return;
+  if(d.type==='ytReady'){
+    ytReady=true;
+    ytLoaded=true;
+    clearTimeout(ytTimer);
+    clearInterval(ytTickId);
+    // Hiện player + controls
+    $id('yt-wrap').style.opacity='1';
+    $id('cbar').classList.add('show');
+    $id('cbar').classList.add('yt-always'); // Luôn hiện controls bar (hover không bubble qua iframe)
+    $id('shield').style.display='none'; // ẩn outer shield khi YouTube phase
+    hideOverlay();
+    syncYtPlayBtn(false);
+  }
+  if(d.type==='ytState'){
+    // state: -1=unstarted, 0=ended, 1=playing, 2=paused, 3=buffering, 5=cued
+    if(d.state===1 || d.state===3){
+      // playing hoặc buffering
+      if(!ytLoaded){ ytLoaded=true; clearTimeout(ytTimer); hideOverlay(); }
+      $id('yt-wrap').style.opacity='1';
+    }
+    ytPaused = (d.state !== 1);
+    syncYtPlayBtn(ytPaused);
+    if(d.state===0){ // ended
+      $id('prog-bar').style.width='100%';
+    }
+  }
+  if(d.type==='ytTime'){
+    ytCur = d.current || 0;
+    ytDur = d.duration || ytDur;
+    if(ytDur>0){
+      $id('prog-bar').style.width=((ytCur/ytDur)*100)+'%';
+      $id('time-txt').textContent=fmtTime(ytCur)+' / '+fmtTime(ytDur);
+    }
+  }
+  if(d.type==='ytDuration'){
+    ytDur = d.duration || 0;
+    if(ytDur>0) $id('time-txt').textContent='0:00 / '+fmtTime(ytDur);
+  }
+  if(d.type==='ytError'){
+    $id('spin').style.display='none';
+    $id('err-box').style.display='flex';
+    $id('errmsg').textContent='Video YouTube không thể phát. Vui lòng thử lại sau.';
+  }
+  // Shield click/dbl từ bên trong ytframe
+  if(d.type==='ytShieldClick'){
+    if(ytReady){ if(ytPaused){ ytPostCmd('play'); } else { ytPostCmd('pause'); } }
+  }
+  if(d.type==='ytShieldDbl'){
+    toggleFS();
+  }
+  if(d.type==='ytRate'){
+    // Sync speed selector nếu có
+    const sel=$id('speed-sel');
+    if(sel) sel.value=String(d.rate);
+  }
+});
+
+// ytTick không cần nữa vì ytframe tự động gửi ytTime mỗi 500ms
+// Giữ lại để backward compatibility
+function ytTick(){
+  ytPostCmd('getTime');
+}
+
+function syncYtPlayBtn(paused){
+  $id('ico-play').style.display=paused?'block':'none';
+  $id('ico-pause').style.display=paused?'none':'block';
+}
 
 function fallbackToYoutube(){
   if(phase==='youtube') return;
   phase='youtube';
-  // Ẩn Drive frame
-  const f=$id('frame');
-  f.style.display='none'; f.src='';
+  // Ẩn Drive frame + video
+  const f=$id('frame'); f.style.display='none'; f.src='';
+  const v=$id('vid'); v.pause(); v.src=''; v.style.visibility='hidden';
+  $id('cbar').classList.remove('show');
+  // Ẩn outer shield (YouTube phase: shield nằm bên trong ytframe)
+  $id('shield').style.display='none';
   // Reset overlay
   showOverlay();
   $id('spin').style.display='block';
@@ -678,48 +794,46 @@ function fallbackToYoutube(){
   $id('status').style.display='block';
   setStatus('Đang kết nối nguồn dự phòng<span class="dots"><span>.</span><span>.</span><span>.</span></span>');
 
-  // Load YouTube embed qua proxy endpoint (giữ ẩn video ID)
+  // Hiện #yt-wrap, load YouTube qua proxy (ẩn video ID)
+  ytLoaded=false; ytReady=false; ytPaused=true; ytDur=0; ytCur=0;
+  clearInterval(ytTickId);
+  const wrap=$id('yt-wrap');
+  wrap.style.display='block'; wrap.style.opacity='0';
+  wrap.style.transition='opacity .5s';
   const yt=$id('ytframe');
-  yt.style.display='block'; yt.style.opacity='0'; yt.src='';
-  ytLoaded=false;
+  yt.src='';
   setTimeout(()=>{
     yt.src = YT_PROXY + '?_t=' + Date.now();
+    // Fallback timeout nếu không nhận được ytReady (30s cho YouTube API load)
     ytTimer = setTimeout(()=>{
       if(!ytLoaded){
         $id('spin').style.display='none';
-        $id('status').style.display='none';
         $id('err-box').style.display='flex';
-        $id('errmsg').textContent='Cả hai nguồn video đều không phát được lúc này. Vui lòng thử lại sau.';
+        $id('errmsg').textContent='Không thể kết nối nguồn video. Vui lòng thử lại sau.';
       }
-    }, FRAME_TIMEOUT + 5000);
-  }, 100);
+    }, 30000);
+  }, 150);
 }
 
-function onYtLoad(){
-  clearTimeout(ytTimer);
-  if(ytLoaded) return;
-  ytLoaded=true;
-  $id('ytframe').style.opacity='1';
-  hideOverlay();
-}
-function onYtError(){
-  clearTimeout(ytTimer);
-  if(!ytLoaded){
-    $id('spin').style.display='none';
-    $id('status').style.display='none';
-    $id('err-box').style.display='flex';
-    $id('errmsg').textContent='Cả hai nguồn video đều không phát được lúc này. Vui lòng thử lại sau.';
-  }
-}
+// ytShieldClick/ytShieldDbl xử lý qua postMessage từ bên trong ytframe (xem message handler)
 
 function retry(){
   // Reset tất cả
   const f=$id('frame');
   f.style.display='none'; f.src='';
+  const ytw=$id('yt-wrap');
+  ytw.style.display='none'; ytw.style.opacity='0';
   const yt=$id('ytframe');
-  yt.style.display='none'; yt.src='';
+  yt.src='';
   frameLoaded=false; ytLoaded=false; ytTimer=null; vidOk=false;
+  ytReady=false; ytPaused=true; ytDur=0; ytCur=0;
+  clearInterval(ytTickId);
   phase='video';
+  // Restore outer shield
+  $id('shield').style.display='';
+  $id('shield').style.bottom='0';
+  $id('cbar').classList.remove('show');
+  $id('cbar').classList.remove('yt-always');
   showOverlay();
   $id('spin').style.display='block';
   $id('status').style.display='block';
@@ -728,19 +842,21 @@ function retry(){
   startVideo();
 }
 
-// ─── Custom controls ───────────────────────────────────────────────────────
+// ─── Custom controls (Drive video + YouTube) ──────────────────────────────
 function togglePlay(){
+  if(phase==='youtube'){
+    if(!ytReady) return;
+    if(ytPaused){ ytPostCmd('play'); } else { ytPostCmd('pause'); }
+    return;
+  }
   const v=$id('vid');
   if(!vidOk) return;
-  if(v.paused||v.ended){
-    v.play().catch(()=>{});
-  } else {
-    v.pause();
-  }
+  if(v.paused||v.ended){ v.play().catch(()=>{}); } else { v.pause(); }
   syncPlayBtn();
 }
 
 function syncPlayBtn(){
+  if(phase==='youtube'){ syncYtPlayBtn(ytPaused); return; }
   const v=$id('vid');
   const paused=v.paused||v.ended;
   $id('ico-play').style.display=paused?'block':'none';
@@ -748,6 +864,7 @@ function syncPlayBtn(){
 }
 
 function syncControls(){
+  if(phase==='youtube') return; // YouTube dùng ytTick
   const v=$id('vid');
   syncPlayBtn();
   if(v.duration && !isNaN(v.duration)){
@@ -777,24 +894,61 @@ function seekStart(e){
 }
 function seekTouch(e){ seekTo(e.touches[0]); }
 function seekTo(e){
-  const v=$id('vid'); if(!v.duration) return;
   const r=$id('prog-wrap').getBoundingClientRect();
   const pct=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  if(phase==='youtube'){
+    if(!ytReady||!ytDur) return;
+    const seekSec=pct*ytDur;
+    ytCur=seekSec;
+    ytPostCmd('seek', seekSec);
+    $id('prog-bar').style.width=(pct*100)+'%';
+    $id('time-txt').textContent=fmtTime(seekSec)+' / '+fmtTime(ytDur);
+    return;
+  }
+  const v=$id('vid'); if(!v.duration) return;
   v.currentTime=pct*v.duration;
   syncControls();
 }
 
 // Volume
 function setVol(val){
-  const v=$id('vid'); v.volume=parseFloat(val); v.muted=(parseFloat(val)===0);
+  const fval=parseFloat(val);
+  if(phase==='youtube'){
+    ytPostCmd('setVolume', Math.round(fval*100));
+    if(fval===0){ ytPostCmd('mute'); } else { ytPostCmd('unmute'); }
+    $id('ico-vol').style.display=fval===0?'none':'block';
+    $id('ico-mute').style.display=fval===0?'block':'none';
+    return;
+  }
+  const v=$id('vid'); v.volume=fval; v.muted=(fval===0);
   $id('ico-vol').style.display=v.muted?'none':'block';
   $id('ico-mute').style.display=v.muted?'block':'none';
 }
 function toggleMute(){
+  if(phase==='youtube'){
+    // toggle mute: gửi lệnh, cập nhật icon
+    const isMuted=$id('ico-mute').style.display!=='none';
+    if(isMuted){ ytPostCmd('unmute'); $id('vol-sl').value='1'; }
+    else        { ytPostCmd('mute');  $id('vol-sl').value='0'; }
+    $id('ico-vol').style.display=isMuted?'block':'none';
+    $id('ico-mute').style.display=isMuted?'none':'block';
+    return;
+  }
   const v=$id('vid'); v.muted=!v.muted;
   $id('ico-vol').style.display=v.muted?'none':'block';
   $id('ico-mute').style.display=v.muted?'block':'none';
   $id('vol-sl').value=v.muted?'0':String(v.volume);
+}
+
+// Tốc độ phát
+function setSpeed(val){
+  const rate=parseFloat(val);
+  if(phase==='youtube'){
+    ytPostCmd('setRate', rate);
+    return;
+  }
+  const v=$id('vid');
+  if(v) v.playbackRate=rate;
 }
 
 // Fullscreen (within the iframe document — does NOT open new tab)
@@ -818,7 +972,8 @@ document.addEventListener('webkitfullscreenchange',()=>{
   $id('ico-exit-fs').style.display=isFS?'block':'none';
 });
 
-// Shield click → toggle play/pause (only when video phase active)
+// Shield click → toggle play/pause (Drive video phase only)
+// YouTube phase: outer #shield ẩn đi, shield bên trong ytframe xử lý qua postMessage
 function shieldClick(e){
   e.preventDefault(); e.stopPropagation();
   if(phase==='video' && vidOk) togglePlay();
@@ -851,6 +1006,15 @@ document.addEventListener('keydown', e=>{
     if(['s','u','p'].includes(e.key.toLowerCase())) e.preventDefault();
   }
   if(e.key==='F12') e.preventDefault();
+  // YouTube phase controls
+  if(phase==='youtube' && ytReady){
+    if(e.key===' '){ e.preventDefault(); togglePlay(); }
+    if(e.key==='ArrowRight'){ e.preventDefault(); const t=Math.min(ytCur+5,ytDur); ytPostCmd('seek',t); ytCur=t; }
+    if(e.key==='ArrowLeft'){  e.preventDefault(); const t=Math.max(ytCur-5,0);     ytPostCmd('seek',t); ytCur=t; }
+    if(e.key==='m'||e.key==='M') toggleMute();
+    if(e.key==='f'||e.key==='F') toggleFS();
+    return;
+  }
   if(!vidOk) return;
   if(e.key===' '){ e.preventDefault(); togglePlay(); }
   if(e.key==='ArrowRight'){ e.preventDefault(); $id('vid').currentTime+=5; syncControls(); }
@@ -873,9 +1037,15 @@ startVideo();
 })
 
 // ─── YouTube Embed Proxy: ẩn YouTube ID hoàn toàn khỏi client ───
-// Client chỉ gọi /api/video/yt/:token
-// Server giải mã token → lấy youtubeId → trả về HTML embed YouTube
-// → Người dùng KHÔNG bao giờ thấy Video ID trong source page
+// KIẾN TRÚC:
+//   embed page (outer) → ytframe loads /api/video/yt/:token
+//   /api/video/yt/:token trả về HTML có YouTube IFrame API (enablejsapi=1)
+//   YouTube player giao tiếp với outer embed page qua postMessage 2 chiều:
+//     parent → ytframe: {cmd:'play'/'pause'/'seek'/'setVolume'/'mute'/'unmute'/'getTime'/'getDuration'/'setRate'}
+//     ytframe → parent: {type:'ytReady'/'ytState'/'ytTime'/'ytDuration'/'ytError', ...}
+//   #shield trong ytframe phủ hoàn toàn lên player → chặn MỌI click vào YouTube logo/link
+//   → Người dùng KHÔNG bao giờ thấy Video ID trong source page
+//   → Không lộ URL YouTube khi hover (shield chặn pointer events lên YouTube UI)
 app.get('/api/video/yt/:token', async (c) => {
   const token = c.req.param('token')
   const secret = c.env?.JWT_SECRET || 'edudrive-default-secret-2024'
@@ -885,17 +1055,15 @@ app.get('/api/video/yt/:token', async (c) => {
   const ytId = payload.youtubeId
   if (!ytId) return c.text('No YouTube backup for this video', 404)
 
-  // Trả về HTML tối giản chứa YouTube iframe embed
-  // - rel=0 → không hiện video liên quan
-  // - fs=1 → cho phép fullscreen
-  // - autoplay=1 → tự phát khi load
-  // QUAN TRỌNG: Không đặt &origin= để tránh YouTube block cross-origin iframe lồng nhau
-  // Chia nhỏ URL params để obfuscate — JS nối lại runtime, không lộ trong HTML source
-  // Chia ytId thành 3 phần để không lộ ID nguyên vẹn
+  // Chia ytId thành nhiều phần để obfuscate — JS nối lại runtime
   const ytA = ytId.substring(0, 4)
   const ytB = ytId.substring(4, 8)
   const ytC = ytId.substring(8)
 
+  // HTML sử dụng YouTube IFrame API (enablejsapi=1)
+  // Có full-viewport transparent shield phủ lên toàn bộ player
+  // → chặn click vào YouTube logo/link/button (không lộ URL)
+  // Giao tiếp 2 chiều với parent frame qua postMessage
   const ytHtml = `<!DOCTYPE html>
 <html>
 <head>
@@ -904,30 +1072,133 @@ app.get('/api/video/yt/:token', async (c) => {
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;background:#000;overflow:hidden}
-#yf{width:100%;height:100%;border:none;display:block;position:absolute;inset:0}
+/* YouTube iframe chiếm toàn bộ viewport */
+#yf{width:100%;height:100%;border:none;display:block;position:absolute;inset:0;z-index:1}
+/* Shield trong suốt phủ lên toàn bộ player — chặn MỌI click/hover vào YouTube UI */
+/* pointer-events:auto để shield bắt được click, nhưng YouTube UI bên dưới không nhận được */
+#shield{
+  position:absolute;inset:0;z-index:2;
+  background:transparent;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+  user-select:none;-webkit-user-select:none;
+}
 </style>
 </head>
 <body>
-<!-- iframe src được inject bằng JS — không xuất hiện trong HTML source -->
-<iframe id="yf"
-  allow="autoplay; fullscreen; encrypted-media"
-  allowfullscreen>
-</iframe>
+<!-- YouTube IFrame API: src được inject bằng JS — không xuất hiện trong HTML source -->
+<div id="yf"></div>
+<!-- Shield phủ lên player — chặn click vào YouTube logo/link/button -->
+<div id="shield" onclick="shClick(event)" ondblclick="shDbl()" oncontextmenu="return false" ondragstart="return false"></div>
 <script>
-// Reconstruct URL at runtime — video ID không bao giờ tồn tại dưới dạng plain text trong DOM
-(function(){
-  var h='https://www.youtube-nocookie.com/embed/',
-      a='${ytA}',b='${ytB}',c='${ytC}',
-      p='?autoplay=1&rel=0&modestbranding=1&fs=1&iv_load_policy=3&cc_load_policy=0';
-  document.getElementById('yf').src = h+a+b+c+p;
-})();
-document.addEventListener('contextmenu',function(e){e.preventDefault();});
-document.addEventListener('dragstart',  function(e){e.preventDefault();});
-document.addEventListener('selectstart',function(e){e.preventDefault();});
+// ─── YouTube IFrame API ─────────────────────────────────────────────────────
+var player=null, ready=false;
+// Reconstruct video ID at runtime — không bao giờ tồn tại dạng plain text trong DOM
+var _a='${ytA}',_b='${ytB}',_c='${ytC}';
+var _id=_a+_b+_c;
+
+// Load YouTube IFrame API
+var tag=document.createElement('script');
+tag.src='https://www.youtube.com/iframe_api';
+document.head.appendChild(tag);
+
+// YouTube IFrame API sẽ gọi hàm này khi ready
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player('yf',{
+    width:'100%',height:'100%',
+    videoId:_id,
+    playerVars:{
+      autoplay:1,
+      controls:0,        // ẨN controls của YouTube (dùng custom controls từ parent)
+      rel:0,
+      modestbranding:1,
+      fs:0,              // Tắt nút fullscreen của YouTube (parent xử lý)
+      iv_load_policy:3,
+      cc_load_policy:0,
+      disablekb:1,       // Tắt keyboard của YouTube
+      enablejsapi:1,
+      origin:location.origin,
+      playsinline:1
+    },
+    events:{
+      onReady:onReady,
+      onStateChange:onState,
+      onError:onErr,
+      onPlaybackRateChange:onRateChange
+    }
+  });
+}
+
+function sendToParent(msg){
+  try{ window.parent.postMessage(JSON.stringify(msg),'*'); }catch(_){}
+}
+
+function onReady(e){
+  ready=true;
+  e.target.playVideo();
+  sendToParent({type:'ytReady'});
+  sendToParent({type:'ytDuration',duration:e.target.getDuration()});
+  // Bắt đầu tick để cập nhật thời gian
+  setInterval(function(){
+    if(!ready||!player) return;
+    try{
+      sendToParent({type:'ytTime',current:player.getCurrentTime(),duration:player.getDuration()});
+    }catch(_){}
+  },500);
+}
+
+function onState(e){
+  sendToParent({type:'ytState',state:e.data});
+}
+
+function onErr(e){
+  sendToParent({type:'ytError',code:e.data});
+}
+
+function onRateChange(e){
+  sendToParent({type:'ytRate',rate:e.data});
+}
+
+// ─── Nhận lệnh từ parent ───────────────────────────────────────────────────
+window.addEventListener('message',function(e){
+  var d;
+  try{ d=typeof e.data==='string'?JSON.parse(e.data):e.data; }catch(x){ return; }
+  if(!d||!d.cmd||!player) return;
+  try{
+    switch(d.cmd){
+      case 'play':     player.playVideo();  break;
+      case 'pause':    player.pauseVideo(); break;
+      case 'seek':     player.seekTo(d.args,true); break;
+      case 'setVolume':player.setVolume(d.args); break;
+      case 'mute':     player.mute();   break;
+      case 'unmute':   player.unMute(); break;
+      case 'setRate':  player.setPlaybackRate(d.args); break;
+      case 'getTime':
+        sendToParent({type:'ytTime',current:player.getCurrentTime(),duration:player.getDuration()});
+        break;
+      case 'getDuration':
+        sendToParent({type:'ytDuration',duration:player.getDuration()});
+        break;
+    }
+  }catch(_){}
+});
+
+// ─── Shield click → gửi lệnh play/pause lên parent ────────────────────────
+function shClick(e){
+  e.preventDefault();e.stopPropagation();
+  sendToParent({type:'ytShieldClick'});
+}
+function shDbl(){
+  sendToParent({type:'ytShieldDbl'});
+}
+
+// Block DevTools shortcuts
 document.addEventListener('keydown',function(e){
   if(e.key==='F12') e.preventDefault();
   if((e.ctrlKey||e.metaKey)&&['s','u','p'].indexOf(e.key.toLowerCase())>=0) e.preventDefault();
 });
+document.addEventListener('contextmenu',function(e){e.preventDefault();});
+document.addEventListener('dragstart',function(e){e.preventDefault();});
+document.addEventListener('selectstart',function(e){e.preventDefault();});
 </script>
 </body>
 </html>`
