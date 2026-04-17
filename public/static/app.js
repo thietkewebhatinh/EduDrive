@@ -261,7 +261,7 @@ function buildWelcome() {
   const greeting = hour < 5 ? 'Chào buổi đêm' : hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
   const greetEmoji = hour < 5 ? '🌙' : hour < 12 ? '☀️' : hour < 18 ? '🌤️' : '🌙'
   return `
-  <div class="fade-in" style="max-width:720px;margin:0 auto;padding-top:8px">
+  <div class="fade-in" style="max-width:960px;margin:0 auto;padding-top:8px">
     <div class="welcome-hero">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px">
         <div>
@@ -272,7 +272,7 @@ function buildWelcome() {
             Xin chào, <span class="text-gradient">${u?.username}</span>!
           </h2>
           <p style="font-size:14px;color:var(--text-muted);line-height:1.6">
-            Sẵn sàng học tiếp hôm nay chưa? Chọn khóa học từ menu bên trái để bắt đầu.
+            Chọn khóa học bên dưới hoặc tìm kiếm để bắt đầu học ngay.
           </p>
         </div>
         <div style="width:62px;height:62px;border-radius:16px;background:linear-gradient(135deg,rgba(37,99,235,.15),rgba(99,102,241,.1));border:1px solid rgba(79,142,247,.15);display:flex;align-items:center;justify-content:center;font-size:28px;flex-shrink:0">
@@ -299,29 +299,114 @@ function buildWelcome() {
       </div>
     </div>
 
-    <div class="card" style="padding:22px">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px">
-        <div style="width:28px;height:28px;border-radius:8px;background:rgba(245,158,11,.1);display:flex;align-items:center;justify-content:center">
-          <i class="fas fa-lightbulb" style="color:var(--warning);font-size:13px"></i>
+    <!-- Tìm kiếm khóa học -->
+    <div class="card" style="padding:18px 20px 20px;margin-bottom:20px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+        <h3 style="font-size:15px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:8px">
+          <i class="fas fa-graduation-cap" style="color:var(--primary);font-size:14px"></i>
+          Danh sách khóa học
+          <span id="home-course-count" style="font-size:11px;font-weight:500;color:var(--text-muted);background:var(--bg-input);padding:2px 8px;border-radius:20px;border:1px solid var(--border-subtle)"></span>
+        </h3>
+        <div class="search-box" style="flex:1;min-width:180px;max-width:320px">
+          <i class="fas fa-search" style="font-size:12px"></i>
+          <input type="text" placeholder="Tìm tên khóa học..." id="home-search-inp" oninput="filterHomeCoursesTable(this.value)">
         </div>
-        <h3 style="font-size:14px;font-weight:700;color:var(--text-primary)">Hướng dẫn sử dụng</h3>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px">
-        ${[
-          ['Chọn khóa học từ thanh bên trái', 'Tìm kiếm hoặc click vào tên khóa học'],
-          ['Mở chương học để xem danh sách', 'Click vào tên chương để hiện bài học'],
-          ['Click vào bài học để xem video', 'Video phát trực tiếp, không cần tải xuống']
-        ].map(([title, desc], i) => `
-        <div style="display:flex;gap:12px;align-items:flex-start">
-          <div style="width:26px;height:26px;border-radius:50%;background:rgba(79,142,247,.12);border:1px solid rgba(79,142,247,.2);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:var(--primary);flex-shrink:0;margin-top:1px">${i+1}</div>
-          <div>
-            <div style="font-size:13px;font-weight:600;color:var(--text-primary);line-height:1.4">${title}</div>
-            <div style="font-size:12px;color:var(--text-muted);margin-top:2px">${desc}</div>
-          </div>
-        </div>`).join('')}
+      <div id="home-courses-table">
+        <div class="loading-screen" style="padding:40px 0">
+          <div class="spinner"></div>
+          <p style="font-size:13px;margin-top:8px">Đang tải khóa học...</p>
+        </div>
       </div>
     </div>
   </div>`
+}
+
+function filterHomeCoursesTable(q) {
+  const filtered = q.trim() ? allCourses.filter(c => c.title.toLowerCase().includes(q.toLowerCase())) : allCourses
+  renderHomeCoursesTable(filtered)
+}
+
+function renderHomeCoursesTable(courses) {
+  const el = document.getElementById('home-courses-table')
+  if (!el) return
+  const countEl = document.getElementById('home-course-count')
+  if (countEl) countEl.textContent = `${courses.length} khóa học`
+
+  if (!courses.length) {
+    el.innerHTML = `<div class="empty-state" style="padding:40px 0">
+      <span class="empty-icon">📚</span>
+      <p style="font-size:13px;color:var(--text-muted)">Không tìm thấy khóa học nào</p>
+    </div>`
+    return
+  }
+
+  const colors = ['#6366f1','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4','#ef4444','#f97316']
+  el.innerHTML = `
+    <div class="courses-table-wrap">
+      <table class="courses-table">
+        <thead>
+          <tr>
+            <th style="width:44px">#</th>
+            <th>Tên khóa học</th>
+            <th style="width:100px;text-align:center">Chương</th>
+            <th style="width:100px;text-align:center">Bài học</th>
+            <th style="width:110px;text-align:center">Hành động</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${courses.map((c, i) => {
+            const col = colors[i % colors.length]
+            const hasThumb = !!c.thumbnail_url
+            return `
+            <tr class="courses-table-row" onclick="selectCourseFromTable(${c.id})">
+              <td>
+                <div class="course-table-num" style="background:${col}20;color:${col}">${i+1}</div>
+              </td>
+              <td>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <div class="course-table-thumb" style="${hasThumb ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;` : `background:linear-gradient(135deg,${col}33,${col}11);`}">
+                    ${!hasThumb ? `<span style="font-size:14px">🎓</span>` : ''}
+                  </div>
+                  <div>
+                    <div class="course-table-title">${escHtml(c.title)}</div>
+                    ${c.description ? `<div class="course-table-desc">${escHtml(c.description)}</div>` : ''}
+                  </div>
+                </div>
+              </td>
+              <td style="text-align:center">
+                <span class="courses-table-badge" style="background:${col}18;color:${col};border:1px solid ${col}33">${c.chapter_count||0}</span>
+              </td>
+              <td style="text-align:center">
+                <span class="courses-table-badge" style="background:rgba(16,185,129,.1);color:#34d399;border:1px solid rgba(16,185,129,.2)">${c.video_count||0}</span>
+              </td>
+              <td style="text-align:center">
+                <button class="btn btn-primary btn-xs courses-table-play-btn" onclick="event.stopPropagation();selectCourseFromTable(${c.id})">
+                  <i class="fas fa-play"></i> Vào học
+                </button>
+              </td>
+            </tr>`
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`
+}
+
+async function selectCourseFromTable(courseId) {
+  // Find sidebar course item and trigger selection
+  const sidebarItem = document.querySelector(`.course-item[data-id="${courseId}"]`)
+  if (sidebarItem) {
+    selectCourse(courseId, sidebarItem)
+  } else {
+    // Not rendered in sidebar yet – select directly
+    S.currentCourse = allCourses.find(c => c.id === courseId)
+    showCourseOverview()
+    try {
+      S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
+      renderChaptersInNav(document.getElementById(`chs-${courseId}`) || document.createElement('div'), S.chapters)
+    } catch {}
+    setBreadcrumb()
+  }
 }
 
 let allCourses = []
@@ -330,6 +415,7 @@ async function loadCoursesNav() {
     S.courses = await apiGet('/api/courses')
     allCourses = S.courses
     renderCoursesNav(S.courses)
+    renderHomeCoursesTable(S.courses)
     // Update stats
     const totalVideos = S.courses.reduce((a, c) => a + (c.video_count || 0), 0)
     const el = n => document.getElementById(n)
@@ -337,10 +423,17 @@ async function loadCoursesNav() {
     if (el('stat-videos')) el('stat-videos').textContent = totalVideos
     if (el('stat-watched')) el('stat-watched').textContent = '—'
   } catch (err) {
-    document.getElementById('courses-nav').innerHTML = `
+    const navEl = document.getElementById('courses-nav')
+    if (navEl) navEl.innerHTML = `
       <div class="empty-state">
         <i class="fas fa-exclamation-triangle empty-icon"></i>
         <p style="font-size:12px">Lỗi tải dữ liệu</p>
+      </div>`
+    const tableEl = document.getElementById('home-courses-table')
+    if (tableEl) tableEl.innerHTML = `
+      <div class="empty-state" style="padding:40px 0">
+        <i class="fas fa-exclamation-triangle empty-icon" style="color:var(--danger)"></i>
+        <p style="font-size:13px">Lỗi tải danh sách khóa học</p>
       </div>`
   }
 }
@@ -445,34 +538,52 @@ function setBreadcrumb() {
 
 function showWelcome() {
   document.getElementById('main-content').innerHTML = buildWelcome()
-  document.getElementById('breadcrumb').innerHTML = `<i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i><span class="sep">/</span><span class="current">Khóa học</span>`
+  document.getElementById('breadcrumb').innerHTML = `<i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i><span class="sep">/</span><span class="current">Trang chủ</span>`
+  // Re-render courses table from cached data
+  if (allCourses.length) renderHomeCoursesTable(allCourses)
+  // Update stats from cache
+  const totalVideos = allCourses.reduce((a, c) => a + (c.video_count || 0), 0)
+  const el = n => document.getElementById(n)
+  if (el('stat-courses')) el('stat-courses').textContent = allCourses.length
+  if (el('stat-videos')) el('stat-videos').textContent = totalVideos
+  if (el('stat-watched')) el('stat-watched').textContent = '—'
 }
 
 function showCourseOverview() {
   const c = S.currentCourse
   if (!c) return
+  const [bg1, bg2] = courseColor(c.id)
+  const bannerStyle = c.thumbnail_url
+    ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
+    : `background:linear-gradient(135deg,${bg1},${bg2});`
+
   document.getElementById('main-content').innerHTML = `
-  <div class="fade-in" style="max-width:800px;margin:0 auto">
-    <div class="course-hero">
-      <span class="course-hero-emoji">🎓</span>
-      <h2>${c.title}</h2>
-      <p>${c.description || 'Không có mô tả cho khóa học này.'}</p>
-      <div class="course-hero-stats">
-        <span class="stat-badge"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
-        <span class="stat-badge"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
+  <div class="fade-in" style="max-width:860px;margin:0 auto">
+    <div class="course-hero" style="padding:0;overflow:hidden;margin-bottom:20px">
+      <div style="${bannerStyle}width:100%;height:180px;display:flex;align-items:flex-end;position:relative;border-radius:var(--r-xl) var(--r-xl) 0 0">
+        <div style="position:absolute;inset:0;background:linear-gradient(to bottom,transparent 30%,rgba(0,0,0,0.75));border-radius:inherit"></div>
+        ${!c.thumbnail_url ? `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:56px;opacity:.7">🎓</div>` : ''}
+        <div style="position:relative;padding:20px 24px;flex:1">
+          <h2 style="font-size:20px;font-weight:800;color:#fff;margin-bottom:6px;text-shadow:0 1px 4px rgba(0,0,0,0.5)">${escHtml(c.title)}</h2>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <span class="stat-badge"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
+            <span class="stat-badge"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
+          </div>
+        </div>
       </div>
+      ${c.description ? `<div style="padding:16px 20px;background:var(--bg-card);border:1px solid var(--border-subtle);border-top:none;border-radius:0 0 var(--r-xl) var(--r-xl)"><p style="font-size:14px;color:var(--text-secondary);line-height:1.6">${escHtml(c.description)}</p></div>` : ''}
     </div>
     <div class="card" style="padding:20px">
-      <p style="font-size:14px;color:var(--text-muted);text-align:center;padding:20px 0">
-        <i class="fas fa-hand-point-left" style="margin-right:8px;color:var(--primary)"></i>
+      <div style="display:flex;align-items:center;gap:10px;color:var(--text-muted);font-size:14px">
+        <i class="fas fa-hand-point-left" style="color:var(--primary);font-size:16px"></i>
         Chọn một chương từ menu bên trái để xem danh sách bài học
-      </p>
+      </div>
     </div>
   </div>`
   document.getElementById('breadcrumb').innerHTML = `
-    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i>
+    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px;cursor:pointer" onclick="showWelcome()"></i>
     <span class="sep">/</span>
-    <span class="current">${c.title}</span>`
+    <span class="current">${escHtml(c.title)}</span>`
 }
 
 function showChapterLoading() {
@@ -827,13 +938,16 @@ async function loadAdminCourses() {
 }
 
 function buildAdminCourseCard(c) {
+  const [bg1, bg2] = courseColor(c.id)
   return `
   <div class="admin-course-card" id="acc-${c.id}">
     <div class="admin-course-header">
-      <div class="admin-course-icon">🎓</div>
+      <div class="admin-course-icon" style="${c.thumbnail_url ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;` : `background:linear-gradient(135deg,${bg1},${bg2});`}">
+        ${!c.thumbnail_url ? '🎓' : ''}
+      </div>
       <div class="admin-course-info">
-        <div class="admin-course-title">${c.title}</div>
-        <div class="admin-course-meta">${c.chapter_count||0} chương · ${c.video_count||0} bài học</div>
+        <div class="admin-course-title">${escHtml(c.title)}</div>
+        <div class="admin-course-meta">${c.chapter_count||0} chương · ${c.video_count||0} bài học${c.thumbnail_url ? ' · <span style="color:var(--success)"><i class="fas fa-image"></i> Banner</span>' : ''}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
         <button class="btn btn-secondary btn-xs" onclick="toggleAdminChapters(${c.id})">
@@ -1128,6 +1242,7 @@ function closeModal() { document.getElementById('modal')?.remove() }
 
 function modalCourse(id = null) {
   const c = id ? S.courses.find(x => x.id === id) : null
+  const thumb = c?.thumbnail_url || ''
   openModal(`
     <div class="modal-header">
       <h3>${c ? 'Sửa khóa học' : 'Thêm khóa học mới'}</h3>
@@ -1136,15 +1251,34 @@ function modalCourse(id = null) {
     <form onsubmit="saveCourse(event,${id})">
       <div class="modal-form-group">
         <label class="modal-label">Tên khóa học *</label>
-        <input name="title" class="form-input-dark w-full" value="${c?.title||''}" required placeholder="VD: JavaScript Cơ Bản">
+        <input name="title" class="form-input-dark w-full" value="${escHtml(c?.title||'')}" required placeholder="VD: JavaScript Cơ Bản">
       </div>
       <div class="modal-form-group">
         <label class="modal-label">Mô tả</label>
-        <textarea name="description" class="form-input-dark w-full" placeholder="Mô tả khóa học...">${c?.description||''}</textarea>
+        <textarea name="description" class="form-input-dark w-full" placeholder="Mô tả khóa học...">${escHtml(c?.description||'')}</textarea>
+      </div>
+      <div class="modal-form-group">
+        <label class="modal-label">Ảnh Banner (URL)</label>
+        <div style="display:flex;gap:8px;align-items:flex-start;flex-direction:column">
+          <div style="display:flex;gap:8px;width:100%;align-items:center">
+            <input name="thumbnail_url" id="thumb-url-inp" class="form-input-dark" style="flex:1" value="${escHtml(thumb)}"
+              placeholder="https://... hoặc dán link ảnh vào đây"
+              oninput="previewThumb(this.value)">
+            <button type="button" class="btn btn-danger btn-xs" onclick="clearThumb()" title="Xóa ảnh">
+              <i class="fas fa-trash"></i>
+            </button>
+          </div>
+          <div id="thumb-preview" style="width:100%;display:${thumb ? 'block' : 'none'}">
+            <img id="thumb-img" src="${escHtml(thumb)}" alt="Preview"
+              style="width:100%;height:130px;object-fit:cover;border-radius:8px;border:1px solid var(--border)"
+              onerror="this.style.display='none'">
+          </div>
+          <p style="font-size:11px;color:var(--text-muted)">Nhập URL ảnh (jpg, png, webp...). Để trống sử dụng màu sắc mặc định. Tỷ lệ đề xuất 16:9.</p>
+        </div>
       </div>
       <div class="modal-form-group">
         <label class="modal-label">Google Drive Folder ID (tùy chọn)</label>
-        <input name="drive_folder_id" class="form-input-dark w-full" value="${c?.drive_folder_id||''}" placeholder="Folder ID">
+        <input name="drive_folder_id" class="form-input-dark w-full" value="${escHtml(c?.drive_folder_id||'')}" placeholder="Folder ID">
       </div>
       <div class="modal-form-group">
         <label class="modal-label">Thứ tự hiển thị</label>
@@ -1157,10 +1291,36 @@ function modalCourse(id = null) {
     </form>`)
 }
 
+function previewThumb(url) {
+  const preview = document.getElementById('thumb-preview')
+  const img = document.getElementById('thumb-img')
+  if (!preview || !img) return
+  if (url && url.trim()) {
+    img.src = url.trim()
+    img.style.display = 'block'
+    preview.style.display = 'block'
+  } else {
+    preview.style.display = 'none'
+  }
+}
+
+function clearThumb() {
+  const inp = document.getElementById('thumb-url-inp')
+  const preview = document.getElementById('thumb-preview')
+  if (inp) inp.value = ''
+  if (preview) preview.style.display = 'none'
+}
+
 async function saveCourse(e, id) {
   e.preventDefault()
   const f = e.target
-  const data = { title: f.title.value, description: f.description.value, drive_folder_id: f.drive_folder_id.value, sort_order: +f.sort_order.value||0 }
+  const data = {
+    title: f.title.value,
+    description: f.description.value,
+    thumbnail_url: f.thumbnail_url.value.trim() || null,
+    drive_folder_id: f.drive_folder_id.value,
+    sort_order: +f.sort_order.value||0
+  }
   try {
     if (id) await apiPut(`/api/courses/${id}`, data); else await apiPost('/api/courses', data)
     closeModal(); toast(id?'Đã cập nhật khóa học':'Đã thêm khóa học mới', 'success'); loadAdminCourses()
@@ -1487,13 +1647,15 @@ async function changePwd(e, userId) {
 // ─── Sidebar mobile ────────────────────────────────
 function openSidebar() {
   document.getElementById('sidebar')?.classList.add('open')
-  document.getElementById('sidebar-overlay')?.classList.add('show')
+  const ov = document.getElementById('sidebar-overlay')
+  if (ov) { ov.classList.add('visible'); ov.style.display = 'block' }
   const closeBtn = document.getElementById('sidebar-close-btn')
   if (closeBtn) closeBtn.style.display = 'flex'
 }
 function closeSidebar() {
   document.getElementById('sidebar')?.classList.remove('open')
-  document.getElementById('sidebar-overlay')?.classList.remove('show')
+  const ov = document.getElementById('sidebar-overlay')
+  if (ov) { ov.classList.remove('visible'); ov.style.display = 'none' }
 }
 
 // ─── Utilities ──────────────────────────────────────
