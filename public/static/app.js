@@ -1684,5 +1684,20 @@ function escHtml(str) {
   return String(str).replace(/`/g, '\\`').replace(/\$/g, '\\$')
 }
 
+// ─── courseColor: trả về [gradient-start, gradient-end] theo course id ──
+function courseColor(id) {
+  const palettes = [
+    ['#2563eb','#6366f1'],
+    ['#7c3aed','#a78bfa'],
+    ['#db2777','#f472b6'],
+    ['#d97706','#fbbf24'],
+    ['#059669','#34d399'],
+    ['#0891b2','#67e8f9'],
+    ['#dc2626','#f87171'],
+    ['#ea580c','#fb923c'],
+  ]
+  return palettes[(id || 0) % palettes.length]
+}
+
 // ─── Start ──────────────────────────────────────────
 init()
