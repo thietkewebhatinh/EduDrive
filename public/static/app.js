@@ -342,70 +342,64 @@ function renderHomeCoursesTable(courses) {
   }
 
   const colors = ['#6366f1','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4','#ef4444','#f97316']
-  el.innerHTML = `
-    <div class="courses-table-wrap">
-      <table class="courses-table">
-        <thead>
-          <tr>
-            <th style="width:44px">#</th>
-            <th>Tên khóa học</th>
-            <th style="width:100px;text-align:center">Chương</th>
-            <th style="width:100px;text-align:center">Bài học</th>
-            <th style="width:110px;text-align:center">Hành động</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${courses.map((c, i) => {
-            const col = colors[i % colors.length]
-            const hasThumb = !!c.thumbnail_url
-            return `
-            <tr class="courses-table-row" onclick="selectCourseFromTable(${c.id})">
-              <td>
-                <div class="course-table-num" style="background:${col}20;color:${col}">${i+1}</div>
-              </td>
-              <td>
-                <div style="display:flex;align-items:center;gap:10px">
-                  <div class="course-table-thumb" style="${hasThumb ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;` : `background:linear-gradient(135deg,${col}33,${col}11);`}">
-                    ${!hasThumb ? `<span style="font-size:14px">🎓</span>` : ''}
-                  </div>
-                  <div>
-                    <div class="course-table-title">${escHtml(c.title)}</div>
-                    ${c.description ? `<div class="course-table-desc">${escHtml(c.description)}</div>` : ''}
-                  </div>
-                </div>
-              </td>
-              <td style="text-align:center">
-                <span class="courses-table-badge" style="background:${col}18;color:${col};border:1px solid ${col}33">${c.chapter_count||0}</span>
-              </td>
-              <td style="text-align:center">
-                <span class="courses-table-badge" style="background:rgba(16,185,129,.1);color:#34d399;border:1px solid rgba(16,185,129,.2)">${c.video_count||0}</span>
-              </td>
-              <td style="text-align:center">
-                <button class="btn btn-primary btn-xs courses-table-play-btn" onclick="event.stopPropagation();selectCourseFromTable(${c.id})">
-                  <i class="fas fa-play"></i> Vào học
-                </button>
-              </td>
-            </tr>`
-          }).join('')}
-        </tbody>
-      </table>
-    </div>`
+  el.innerHTML = `<div class="home-course-list">
+    ${courses.map((c, i) => {
+      const col = colors[i % colors.length]
+      const hasThumb = !!c.thumbnail_url
+      return `
+      <div class="home-course-row" onclick="selectCourseFromTable(${c.id})">
+        <div class="home-course-row-left">
+          <div class="home-course-idx" style="background:${col}20;color:${col}">${i+1}</div>
+          <div class="home-course-thumb" style="${hasThumb
+            ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
+            : `background:linear-gradient(135deg,${col}33,${col}11);border:1px solid ${col}30;`}">
+            ${!hasThumb ? `<span style="font-size:16px">🎓</span>` : ''}
+          </div>
+          <div class="home-course-info">
+            <div class="home-course-title">${escHtml(c.title)}</div>
+            ${c.description ? `<div class="home-course-desc">${escHtml(c.description)}</div>` : ''}
+            <div class="home-course-stats">
+              <span style="color:${col}"><i class="fas fa-layer-group"></i> ${c.chapter_count||0} chương</span>
+              <span style="color:#34d399"><i class="fas fa-play-circle"></i> ${c.video_count||0} bài</span>
+            </div>
+          </div>
+        </div>
+        <button class="home-course-btn" onclick="event.stopPropagation();selectCourseFromTable(${c.id})"
+          style="background:${col}18;color:${col};border:1px solid ${col}44">
+          <i class="fas fa-play"></i>
+          <span>Vào học</span>
+        </button>
+      </div>`
+    }).join('')}
+  </div>`
 }
 
 async function selectCourseFromTable(courseId) {
-  // Find sidebar course item and trigger selection
+  // Đảm bảo S.courses đã có dữ liệu (đồng bộ với allCourses)
+  if (!S.courses || !S.courses.length) S.courses = allCourses
+
+  // Tìm course item trong sidebar (data-id là string nên ép kiểu)
   const sidebarItem = document.querySelector(`.course-item[data-id="${courseId}"]`)
   if (sidebarItem) {
+    // Sidebar đã render — dùng luồng bình thường
     selectCourse(courseId, sidebarItem)
-  } else {
-    // Not rendered in sidebar yet – select directly
-    S.currentCourse = allCourses.find(c => c.id === courseId)
-    showCourseOverview()
-    try {
-      S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
-      renderChaptersInNav(document.getElementById(`chs-${courseId}`) || document.createElement('div'), S.chapters)
-    } catch {}
-    setBreadcrumb()
+    return
+  }
+
+  // Sidebar chưa render item này — select trực tiếp
+  S.currentCourse = allCourses.find(c => c.id == courseId) // dùng == để match string/number
+  if (!S.currentCourse) return
+
+  showCourseOverview()
+  setBreadcrumb()
+
+  try {
+    S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
+    // Sidebar có thể chưa có element chs-X, bỏ qua nếu không tìm thấy
+    const chsEl = document.getElementById(`chs-${courseId}`)
+    if (chsEl) renderChaptersInNav(chsEl, S.chapters)
+  } catch (err) {
+    console.warn('selectCourseFromTable chapters load error:', err)
   }
 }
 
@@ -483,8 +477,20 @@ async function selectCourse(courseId, el) {
   if (wasActive) { showWelcome(); return }
 
   el.classList.add('active')
-  S.currentCourse = S.courses.find(c => c.id === courseId)
+  // Đảm bảo S.courses có dữ liệu
+  if (!S.courses || !S.courses.length) S.courses = allCourses
+  S.currentCourse = S.courses.find(c => c.id == courseId) // == để tránh lỗi type string vs number
+
   const chsEl = document.getElementById(`chs-${courseId}`)
+  if (!chsEl) {
+    // Element không tìm thấy (sidebar chưa ready) — vẫn load chapter
+    try {
+      S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
+      showCourseOverview()
+    } catch { showError('Lỗi tải dữ liệu khóa học') }
+    return
+  }
+
   chsEl.innerHTML = `<div style="padding:8px 10px"><div class="spinner" style="width:16px;height:16px;border-width:2px"></div></div>`
   chsEl.classList.remove('hidden')
 

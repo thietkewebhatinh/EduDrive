@@ -2622,55 +2622,42 @@ textarea.form-input-dark { resize: vertical; min-height: 78px; }
   transition: opacity var(--t-slow);
 }
 
-/* ── Courses Table (Home page) ── */
-.courses-table-wrap {
-  overflow-x: auto;
+/* ── Courses List – Home page (fully responsive card rows) ── */
+.home-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   border-radius: var(--r-md);
+  overflow: hidden;
   border: 1px solid var(--border-subtle);
 }
 
-.courses-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.courses-table thead tr {
-  background: var(--bg-hover);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.courses-table thead th {
-  padding: 11px 14px;
-  text-align: left;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  white-space: nowrap;
-}
-
-.courses-table-row {
+/* ── Each row ── */
+.home-course-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--bg-card);
   border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
+  min-width: 0; /* prevent flex overflow */
+}
+.home-course-row:last-child { border-bottom: none; }
+.home-course-row:hover { background: var(--bg-hover); }
+
+/* ── Left side: idx + thumb + info ── */
+.home-course-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
 }
 
-.courses-table-row:last-child {
-  border-bottom: none;
-}
-
-.courses-table-row:hover {
-  background: var(--bg-hover);
-}
-
-.courses-table-row td {
-  padding: 12px 14px;
-  vertical-align: middle;
-}
-
-.course-table-num {
+.home-course-idx {
   width: 26px;
   height: 26px;
   border-radius: 7px;
@@ -2682,57 +2669,84 @@ textarea.form-input-dark { resize: vertical; min-height: 78px; }
   flex-shrink: 0;
 }
 
-.course-table-thumb {
-  width: 44px;
-  height: 44px;
+.home-course-thumb {
+  width: 46px;
+  height: 46px;
   border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
 }
 
-.course-table-title {
+.home-course-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.home-course-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   line-height: 1.4;
-  margin-bottom: 2px;
-}
-
-.course-table-desc {
-  font-size: 11px;
-  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 320px;
-  line-height: 1.4;
 }
 
-.courses-table-badge {
+.home-course-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.home-course-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  flex-wrap: wrap;
+}
+.home-course-stats i {
+  margin-right: 3px;
+  font-size: 10px;
+}
+
+/* ── "Vào học" button ── */
+.home-course-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  padding: 3px 10px;
-  border-radius: 20px;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   font-weight: 700;
-}
-
-.courses-table-play-btn {
+  cursor: pointer;
+  transition: all var(--t-fast) var(--ease);
+  flex-shrink: 0;
   white-space: nowrap;
 }
+.home-course-btn:hover {
+  filter: brightness(1.25);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+.home-course-btn i { font-size: 11px; }
 
-/* Responsive: collapse table on small screens */
-@media (max-width: 600px) {
-  .courses-table thead th:nth-child(3),
-  .courses-table-row td:nth-child(3) {
-    display: none;
-  }
-  .course-table-desc { max-width: 140px; }
-  .course-table-thumb { width: 36px; height: 36px; }
+/* ── Mobile: compact row ── */
+@media (max-width: 520px) {
+  .home-course-row { padding: 11px 12px; gap: 8px; }
+  .home-course-idx { display: none; }
+  .home-course-thumb { width: 38px; height: 38px; }
+  .home-course-title { font-size: 13px; }
+  .home-course-desc { display: none; }
+  .home-course-btn { padding: 7px 10px; gap: 4px; }
+  .home-course-btn span { display: none; } /* chỉ hiện icon */
 }
