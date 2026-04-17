@@ -255,120 +255,412 @@ function buildTopbar(breadcrumb = '') {
   </header>`
 }
 
+// ─── View mode state (grid | list | category) ─────────────────
+let homeViewMode = localStorage.getItem('edu_view_mode') || 'grid'
+let carouselIdx  = 0
+let carouselTimer = null
+
+function setViewMode(mode) {
+  homeViewMode = mode
+  localStorage.setItem('edu_view_mode', mode)
+  document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === mode))
+  renderHomeCoursesTable(currentFilteredCourses || allCourses)
+}
+
+let currentFilteredCourses = null
+
 function buildWelcome() {
   const u = S.user
   const hour = new Date().getHours()
   const greeting = hour < 5 ? 'Chào buổi đêm' : hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
   const greetEmoji = hour < 5 ? '🌙' : hour < 12 ? '☀️' : hour < 18 ? '🌤️' : '🌙'
   return `
-  <div class="fade-in" style="max-width:960px;margin:0 auto;padding-top:8px">
+  <div class="fade-in home-page-wrap">
+
+    <!-- Hero greeting -->
     <div class="welcome-hero">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px">
-        <div>
-          <div style="font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px">
-            ${greetEmoji} ${greeting}
+      <div class="welcome-hero-inner">
+        <div class="welcome-hero-text">
+          <div class="greeting-label">${greetEmoji} ${greeting}</div>
+          <h2 class="greeting-title">Xin chào, <span class="text-gradient">${escHtml(u?.username||'')}</span>!</h2>
+          <p class="greeting-sub">Khám phá khóa học, tiếp tục hành trình học tập của bạn.</p>
+        </div>
+        <div class="welcome-hero-stats">
+          <div class="hero-stat">
+            <div class="hero-stat-icon" style="background:rgba(79,142,247,.15);color:var(--primary)"><i class="fas fa-graduation-cap"></i></div>
+            <div class="hero-stat-info">
+              <div class="hero-stat-val" id="stat-courses">—</div>
+              <div class="hero-stat-lbl">Khóa học</div>
+            </div>
           </div>
-          <h2 style="font-size:24px;color:var(--text-primary);margin-bottom:6px;font-weight:800">
-            Xin chào, <span class="text-gradient">${u?.username}</span>!
-          </h2>
-          <p style="font-size:14px;color:var(--text-muted);line-height:1.6">
-            Chọn khóa học bên dưới hoặc tìm kiếm để bắt đầu học ngay.
-          </p>
-        </div>
-        <div style="width:62px;height:62px;border-radius:16px;background:linear-gradient(135deg,rgba(37,99,235,.15),rgba(99,102,241,.1));border:1px solid rgba(79,142,247,.15);display:flex;align-items:center;justify-content:center;font-size:28px;flex-shrink:0">
-          🎓
+          <div class="hero-stat-divider"></div>
+          <div class="hero-stat">
+            <div class="hero-stat-icon" style="background:rgba(34,211,238,.15);color:var(--accent-cyan)"><i class="fas fa-play-circle"></i></div>
+            <div class="hero-stat-info">
+              <div class="hero-stat-val" id="stat-videos">—</div>
+              <div class="hero-stat-lbl">Bài học</div>
+            </div>
+          </div>
+          <div class="hero-stat-divider"></div>
+          <div class="hero-stat">
+            <div class="hero-stat-icon" style="background:rgba(16,185,129,.15);color:var(--success)"><i class="fas fa-check-circle"></i></div>
+            <div class="hero-stat-info">
+              <div class="hero-stat-val" id="stat-watched">—</div>
+              <div class="hero-stat-lbl">Đã xem</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px">
-      <div class="stat-card">
-        <div class="stat-card-icon" style="color:var(--primary)"><i class="fas fa-graduation-cap"></i></div>
-        <div class="stat-card-label">Khóa học</div>
-        <div class="stat-card-value" id="stat-courses">—</div>
+    <!-- Carousel spotlight -->
+    <section class="carousel-section" id="carousel-section">
+      <div class="carousel-track" id="carousel-track"></div>
+      <button class="carousel-arrow carousel-prev" onclick="carouselMove(-1)" aria-label="Trước"><i class="fas fa-chevron-left"></i></button>
+      <button class="carousel-arrow carousel-next" onclick="carouselMove(1)" aria-label="Tiếp"><i class="fas fa-chevron-right"></i></button>
+      <div class="carousel-dots" id="carousel-dots"></div>
+    </section>
+
+    <!-- Toolbar: search + view switcher -->
+    <div class="courses-toolbar">
+      <div class="toolbar-left">
+        <i class="fas fa-graduation-cap toolbar-icon"></i>
+        <span class="toolbar-title">Tất cả khóa học</span>
+        <span id="home-course-count" class="count-badge"></span>
       </div>
-      <div class="stat-card">
-        <div class="stat-card-icon" style="color:var(--accent-cyan)"><i class="fas fa-play-circle"></i></div>
-        <div class="stat-card-label">Tổng bài</div>
-        <div class="stat-card-value" id="stat-videos">—</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-card-icon" style="color:var(--success)"><i class="fas fa-check-circle"></i></div>
-        <div class="stat-card-label">Đã xem</div>
-        <div class="stat-card-value" id="stat-watched">—</div>
+      <div class="toolbar-right">
+        <div class="toolbar-search">
+          <i class="fas fa-search toolbar-search-icon"></i>
+          <input type="text" class="toolbar-search-inp" placeholder="Tìm khóa học..." id="home-search-inp"
+            oninput="filterHomeCoursesTable(this.value)" autocomplete="off">
+          <button class="toolbar-search-clear hidden" id="search-clear-btn" onclick="clearSearch()" title="Xóa"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="view-switcher" role="group" aria-label="Chế độ xem">
+          <button class="view-btn${homeViewMode==='grid'?' active':''}" data-view="grid"
+            onclick="setViewMode('grid')" title="Dạng lưới">
+            <i class="fas fa-th-large"></i><span class="view-btn-label">Lưới</span>
+          </button>
+          <button class="view-btn${homeViewMode==='list'?' active':''}" data-view="list"
+            onclick="setViewMode('list')" title="Dạng danh sách">
+            <i class="fas fa-list-ul"></i><span class="view-btn-label">Danh sách</span>
+          </button>
+          <button class="view-btn${homeViewMode==='category'?' active':''}" data-view="category"
+            onclick="setViewMode('category')" title="Theo danh mục">
+            <i class="fas fa-layer-group"></i><span class="view-btn-label">Danh mục</span>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Tìm kiếm khóa học -->
-    <div class="card" style="padding:18px 20px 20px;margin-bottom:20px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">
-        <h3 style="font-size:15px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:8px">
-          <i class="fas fa-graduation-cap" style="color:var(--primary);font-size:14px"></i>
-          Danh sách khóa học
-          <span id="home-course-count" style="font-size:11px;font-weight:500;color:var(--text-muted);background:var(--bg-input);padding:2px 8px;border-radius:20px;border:1px solid var(--border-subtle)"></span>
-        </h3>
-        <div class="search-box" style="flex:1;min-width:180px;max-width:320px">
-          <i class="fas fa-search" style="font-size:12px"></i>
-          <input type="text" placeholder="Tìm tên khóa học..." id="home-search-inp" oninput="filterHomeCoursesTable(this.value)">
-        </div>
-      </div>
-      <div id="home-courses-table">
-        <div class="loading-screen" style="padding:40px 0">
-          <div class="spinner"></div>
-          <p style="font-size:13px;margin-top:8px">Đang tải khóa học...</p>
-        </div>
+    <!-- Course content area -->
+    <div id="home-courses-table">
+      <div class="courses-loading-placeholder">
+        <div class="spinner"></div>
+        <p>Đang tải khóa học...</p>
       </div>
     </div>
+
   </div>`
 }
 
-function filterHomeCoursesTable(q) {
-  const filtered = q.trim() ? allCourses.filter(c => c.title.toLowerCase().includes(q.toLowerCase())) : allCourses
-  renderHomeCoursesTable(filtered)
+function clearSearch() {
+  const inp = document.getElementById('home-search-inp')
+  if (inp) { inp.value = ''; filterHomeCoursesTable('') }
+  const btn = document.getElementById('search-clear-btn')
+  if (btn) btn.classList.add('hidden')
 }
 
+function filterHomeCoursesTable(q) {
+  currentFilteredCourses = q.trim()
+    ? allCourses.filter(c => c.title.toLowerCase().includes(q.toLowerCase()) ||
+        (c.description||'').toLowerCase().includes(q.toLowerCase()))
+    : allCourses
+  const btn = document.getElementById('search-clear-btn')
+  if (btn) btn.classList.toggle('hidden', !q.trim())
+  renderHomeCoursesTable(currentFilteredCourses)
+}
+
+// ── Shared helpers ─────────────────────────────────────────────
+const CARD_COLORS = ['#6366f1','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4','#ef4444','#f97316']
+
+function thumbStyle(c, i) {
+  const col = CARD_COLORS[i % CARD_COLORS.length]
+  return c.thumbnail_url
+    ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
+    : `background:linear-gradient(135deg,${col}33,${col}0d);`
+}
+
+function thumbPlaceholder(c) {
+  return c.thumbnail_url ? '' : `<span class="thumb-emoji">🎓</span>`
+}
+
+function statsBadges(c, col) {
+  return `
+    <span class="course-stat-badge" style="color:${col}">
+      <i class="fas fa-layer-group"></i>${c.chapter_count||0} chương
+    </span>
+    <span class="course-stat-badge" style="color:#34d399">
+      <i class="fas fa-play-circle"></i>${c.video_count||0} bài
+    </span>`
+}
+
+// ══════════════════════════════════════════════════════════════
+//  CAROUSEL
+// ══════════════════════════════════════════════════════════════
+function buildCarousel(courses) {
+  const track  = document.getElementById('carousel-track')
+  const dots   = document.getElementById('carousel-dots')
+  const section= document.getElementById('carousel-section')
+  if (!track || !courses.length) return
+  if (courses.length < 2) { if(section) section.style.display='none'; return }
+
+  carouselIdx = 0
+  const items = courses.slice(0, Math.min(5, courses.length)) // tối đa 5 slides
+
+  const CAROUSEL_LABELS = ['🔥 Nổi bật', '⭐ Mới nhất', '🎯 Được yêu thích', '🚀 Trending', '💡 Đề xuất']
+
+  track.innerHTML = items.map((c, i) => {
+    const [cg1, cg2] = courseColor(c.id)
+    const bg = c.thumbnail_url
+      ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
+      : `background:linear-gradient(135deg,${cg1},${cg2});`
+    const label = CAROUSEL_LABELS[i % CAROUSEL_LABELS.length]
+    return `
+    <div class="carousel-slide" data-idx="${i}" onclick="selectCourseFromTable(${c.id})">
+      <div class="carousel-slide-bg" style="${bg}"></div>
+      <div class="carousel-slide-overlay"></div>
+      <div class="carousel-slide-content">
+        <div class="carousel-badge">${label}</div>
+        <h3 class="carousel-title">${escHtml(c.title)}</h3>
+        ${c.description ? `<p class="carousel-desc">${escHtml(c.description)}</p>` : ''}
+        <div class="carousel-meta">
+          <span class="carousel-meta-item"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
+          <span class="carousel-meta-item"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
+        </div>
+        <button class="carousel-cta" onclick="event.stopPropagation();selectCourseFromTable(${c.id})">
+          <i class="fas fa-play"></i> Vào học ngay
+        </button>
+      </div>
+      <div class="carousel-slide-idx">${i+1}/${items.length}</div>
+    </div>`
+  }).join('')
+
+  // Dots
+  if (dots) dots.innerHTML = items.map((_, i) =>
+    `<button class="carousel-dot${i===0?' active':''}" onclick="carouselGoTo(${i})" aria-label="Slide ${i+1}"></button>`
+  ).join('')
+
+  carouselGoTo(0, false)
+  startCarouselAuto(items.length)
+}
+
+function carouselGoTo(idx, animate = true) {
+  const track  = document.getElementById('carousel-track')
+  const dotEls = document.querySelectorAll('.carousel-dot')
+  if (!track) return
+  const slides = track.querySelectorAll('.carousel-slide')
+  if (!slides.length) return
+  carouselIdx = ((idx % slides.length) + slides.length) % slides.length
+  slides.forEach((s, i) => {
+    s.classList.toggle('active', i === carouselIdx)
+    s.style.transition = animate ? 'opacity .5s ease, transform .5s ease' : 'none'
+  })
+  dotEls.forEach((d, i) => d.classList.toggle('active', i === carouselIdx))
+}
+
+function carouselMove(dir) {
+  carouselGoTo(carouselIdx + dir)
+  resetCarouselAuto()
+}
+
+function startCarouselAuto(len) {
+  if (carouselTimer) clearInterval(carouselTimer)
+  carouselTimer = setInterval(() => carouselGoTo(carouselIdx + 1), 4000)
+}
+
+function resetCarouselAuto() {
+  const track = document.getElementById('carousel-track')
+  if (!track) return
+  const len = track.querySelectorAll('.carousel-slide').length
+  startCarouselAuto(len)
+}
+
+// ══════════════════════════════════════════════════════════════
+//  RENDER DISPATCHER
+// ══════════════════════════════════════════════════════════════
 function renderHomeCoursesTable(courses) {
   const el = document.getElementById('home-courses-table')
   if (!el) return
+  currentFilteredCourses = courses
+
   const countEl = document.getElementById('home-course-count')
   if (countEl) countEl.textContent = `${courses.length} khóa học`
 
   if (!courses.length) {
-    el.innerHTML = `<div class="empty-state" style="padding:40px 0">
+    el.innerHTML = `<div class="empty-state" style="padding:48px 0">
       <span class="empty-icon">📚</span>
       <p style="font-size:13px;color:var(--text-muted)">Không tìm thấy khóa học nào</p>
     </div>`
     return
   }
 
-  const colors = ['#6366f1','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4','#ef4444','#f97316']
-  el.innerHTML = `<div class="home-course-list">
+  if (homeViewMode === 'grid')     el.innerHTML = buildGridView(courses)
+  else if (homeViewMode === 'list') el.innerHTML = buildListView(courses)
+  else                              el.innerHTML = buildCategoryView(courses)
+}
+
+// ══════════════════════════════════════════════════════════════
+//  GRID VIEW
+// ══════════════════════════════════════════════════════════════
+function buildGridView(courses) {
+  return `<div class="courses-grid">
     ${courses.map((c, i) => {
-      const col = colors[i % colors.length]
-      const hasThumb = !!c.thumbnail_url
+      const col = CARD_COLORS[i % CARD_COLORS.length]
+      const hasBg = !!c.thumbnail_url
       return `
-      <div class="home-course-row" onclick="selectCourseFromTable(${c.id})">
-        <div class="home-course-row-left">
-          <div class="home-course-idx" style="background:${col}20;color:${col}">${i+1}</div>
-          <div class="home-course-thumb" style="${hasThumb
-            ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
-            : `background:linear-gradient(135deg,${col}33,${col}11);border:1px solid ${col}30;`}">
-            ${!hasThumb ? `<span style="font-size:16px">🎓</span>` : ''}
-          </div>
-          <div class="home-course-info">
-            <div class="home-course-title">${escHtml(c.title)}</div>
-            ${c.description ? `<div class="home-course-desc">${escHtml(c.description)}</div>` : ''}
-            <div class="home-course-stats">
-              <span style="color:${col}"><i class="fas fa-layer-group"></i> ${c.chapter_count||0} chương</span>
-              <span style="color:#34d399"><i class="fas fa-play-circle"></i> ${c.video_count||0} bài</span>
-            </div>
+      <article class="grid-card" onclick="selectCourseFromTable(${c.id})" tabindex="0"
+        onkeydown="if(event.key==='Enter')selectCourseFromTable(${c.id})">
+        <div class="grid-card-thumb" style="${thumbStyle(c,i)}">
+          ${hasBg ? '' : `<span class="grid-thumb-icon" style="color:${col}">🎓</span>`}
+          <div class="grid-card-overlay"></div>
+          <div class="grid-card-num" style="background:${col}">${i+1}</div>
+          <div class="grid-card-play-overlay">
+            <div class="grid-play-circle" style="background:${col}dd"><i class="fas fa-play"></i></div>
           </div>
         </div>
-        <button class="home-course-btn" onclick="event.stopPropagation();selectCourseFromTable(${c.id})"
-          style="background:${col}18;color:${col};border:1px solid ${col}44">
-          <i class="fas fa-play"></i>
-          <span>Vào học</span>
-        </button>
+        <div class="grid-card-body">
+          <h4 class="grid-card-title">${escHtml(c.title)}</h4>
+          ${c.description ? `<p class="grid-card-desc">${escHtml(c.description)}</p>` : ''}
+          <div class="grid-card-stats">
+            <span class="grid-stat-chip" style="--chip-col:${col}">
+              <i class="fas fa-layer-group"></i>${c.chapter_count||0} chương
+            </span>
+            <span class="grid-stat-chip grid-stat-chip--green">
+              <i class="fas fa-film"></i>${c.video_count||0} bài
+            </span>
+          </div>
+        </div>
+        <div class="grid-card-footer">
+          <button class="grid-card-btn" style="--btn-col:${col}"
+            onclick="event.stopPropagation();selectCourseFromTable(${c.id})">
+            <i class="fas fa-play-circle"></i>Vào học ngay
+          </button>
+        </div>
+      </article>`
+    }).join('')}
+  </div>`
+}
+
+// ══════════════════════════════════════════════════════════════
+//  LIST VIEW
+// ══════════════════════════════════════════════════════════════
+function buildListView(courses) {
+  return `<div class="courses-list-view">
+    ${courses.map((c, i) => {
+      const col = CARD_COLORS[i % CARD_COLORS.length]
+      return `
+      <article class="list-card" onclick="selectCourseFromTable(${c.id})" tabindex="0"
+        onkeydown="if(event.key==='Enter')selectCourseFromTable(${c.id})">
+        <div class="list-card-thumb" style="${thumbStyle(c,i)}">
+          ${c.thumbnail_url ? '' : `<span style="font-size:22px;opacity:.6">🎓</span>`}
+          <div class="list-card-thumb-num" style="background:${col}">${i+1}</div>
+        </div>
+        <div class="list-card-body">
+          <h4 class="list-card-title">${escHtml(c.title)}</h4>
+          ${c.description ? `<p class="list-card-desc">${escHtml(c.description)}</p>` : ''}
+          <div class="list-card-stats">
+            <span class="list-stat-chip" style="color:${col}">
+              <i class="fas fa-layer-group"></i>${c.chapter_count||0} chương
+            </span>
+            <span class="list-stat-chip" style="color:#34d399">
+              <i class="fas fa-film"></i>${c.video_count||0} bài học
+            </span>
+          </div>
+        </div>
+        <div class="list-card-action">
+          <button class="list-card-btn" style="--lbtn-col:${col}"
+            onclick="event.stopPropagation();selectCourseFromTable(${c.id})">
+            <i class="fas fa-play-circle"></i><span>Vào học</span>
+          </button>
+        </div>
+      </article>`
+    }).join('')}
+  </div>`
+}
+
+// ══════════════════════════════════════════════════════════════
+//  CATEGORY VIEW
+// ══════════════════════════════════════════════════════════════
+// Phân loại tự động dựa vào từ khóa trong tên/mô tả khóa học
+const CATEGORIES = [
+  { key: 'tech',      label: 'Công nghệ',       icon: 'fa-laptop-code',    keywords: ['javascript','python','react','next','node','web','code','lập trình','công nghệ','html','css','java','php','sql','database','api','backend','frontend','devops','cloud','ai','machine','deep learning'] },
+  { key: 'design',    label: 'Thiết kế',         icon: 'fa-palette',        keywords: ['design','thiết kế','ui','ux','figma','photoshop','illustrator','canva','graphic','3d','motion','video','animation'] },
+  { key: 'business',  label: 'Kinh doanh',       icon: 'fa-briefcase',      keywords: ['marketing','kinh doanh','business','seo','quảng cáo','ads','bán hàng','sale','tài chính','finance','kế toán','accounting','quản lý','management'] },
+  { key: 'language',  label: 'Ngoại ngữ',        icon: 'fa-language',       keywords: ['english','tiếng anh','nhật','hàn','trung','ngoại ngữ','toeic','ielts','speaking','grammar','vocabulary'] },
+  { key: 'soft',      label: 'Kỹ năng mềm',      icon: 'fa-users',          keywords: ['kỹ năng','soft skill','giao tiếp','thuyết trình','lãnh đạo','tư duy','mindset','productivity','thời gian'] },
+  { key: 'other',     label: 'Khác',             icon: 'fa-star',           keywords: [] },
+]
+
+function categorizeCourse(c) {
+  const text = (c.title + ' ' + (c.description||'')).toLowerCase()
+  for (const cat of CATEGORIES) {
+    if (cat.key === 'other') continue
+    if (cat.keywords.some(k => text.includes(k))) return cat.key
+  }
+  return 'other'
+}
+
+function buildCategoryView(courses) {
+  // Group by category
+  const groups = {}
+  CATEGORIES.forEach(cat => { groups[cat.key] = [] })
+  courses.forEach((c, idx) => {
+    const key = categorizeCourse(c)
+    groups[key].push({ ...c, _idx: idx })
+  })
+
+  const usedCats = CATEGORIES.filter(cat => groups[cat.key].length > 0)
+  const CAT_COLORS = { tech:'#6366f1', design:'#ec4899', business:'#f59e0b', language:'#06b6d4', soft:'#10b981', other:'#8b5cf6' }
+
+  return `<div class="category-view">
+    ${usedCats.map(cat => {
+      const list = groups[cat.key]
+      const catCol = CAT_COLORS[cat.key] || '#6366f1'
+      return `
+      <div class="category-group">
+        <div class="category-header" style="--cat-col:${catCol}">
+          <div class="category-icon-wrap">
+            <div class="category-icon"><i class="fas ${cat.icon}"></i></div>
+          </div>
+          <div class="category-header-info">
+            <h4 class="category-name">${cat.label}</h4>
+            <span class="category-count">${list.length} khóa học</span>
+          </div>
+          <div class="category-header-line" style="background:${catCol}"></div>
+        </div>
+        <div class="category-cards-grid">
+          ${list.map((c) => {
+            const col = CARD_COLORS[c._idx % CARD_COLORS.length]
+            return `
+            <article class="cat-card" onclick="selectCourseFromTable(${c.id})" tabindex="0"
+              onkeydown="if(event.key==='Enter')selectCourseFromTable(${c.id})">
+              <div class="cat-card-thumb" style="${thumbStyle(c, c._idx)}">
+                ${c.thumbnail_url ? '' : `<span style="font-size:18px;opacity:.6">🎓</span>`}
+              </div>
+              <div class="cat-card-body">
+                <h5 class="cat-card-title">${escHtml(c.title)}</h5>
+                ${c.description ? `<p class="cat-card-desc">${escHtml(c.description)}</p>` : ''}
+                <div class="cat-card-stats">
+                  <span class="cat-stat-chip" style="color:${col}"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
+                  <span class="cat-stat-chip" style="color:#34d399"><i class="fas fa-film"></i>${c.video_count||0} bài</span>
+                </div>
+              </div>
+              <div class="cat-card-arrow" style="color:${col}">
+                <i class="fas fa-chevron-right"></i>
+              </div>
+            </article>`
+          }).join('')}
+        </div>
       </div>`
     }).join('')}
   </div>`
@@ -408,7 +700,9 @@ async function loadCoursesNav() {
   try {
     S.courses = await apiGet('/api/courses')
     allCourses = S.courses
+    currentFilteredCourses = allCourses
     renderCoursesNav(S.courses)
+    buildCarousel(S.courses)
     renderHomeCoursesTable(S.courses)
     // Update stats
     const totalVideos = S.courses.reduce((a, c) => a + (c.video_count || 0), 0)
@@ -543,10 +837,14 @@ function setBreadcrumb() {
 }
 
 function showWelcome() {
+  if (carouselTimer) { clearInterval(carouselTimer); carouselTimer = null }
   document.getElementById('main-content').innerHTML = buildWelcome()
   document.getElementById('breadcrumb').innerHTML = `<i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i><span class="sep">/</span><span class="current">Trang chủ</span>`
-  // Re-render courses table from cached data
-  if (allCourses.length) renderHomeCoursesTable(allCourses)
+  if (allCourses.length) {
+    currentFilteredCourses = allCourses
+    buildCarousel(allCourses)
+    renderHomeCoursesTable(allCourses)
+  }
   // Update stats from cache
   const totalVideos = allCourses.reduce((a, c) => a + (c.video_count || 0), 0)
   const el = n => document.getElementById(n)
@@ -766,6 +1064,7 @@ async function renderWatch() {
 
 function goBackFromWatch() {
   cleanupWatch()
+  if (carouselTimer) { clearInterval(carouselTimer); carouselTimer = null }
   go('/')
 }
 
