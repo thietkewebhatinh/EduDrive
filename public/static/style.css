@@ -3166,3 +3166,194 @@ textarea.form-input-dark { resize: vertical; min-height: 78px; }
   .hero-stat-divider { width: 80%; height: 1px; margin: 0 auto; }
   .hero-stat { padding: 12px 16px; width: 100%; justify-content: flex-start; }
 }
+
+/* ══════════════════════════════════════════════════════════════
+   COURSE OVERVIEW — Inline chapter + video layout
+   ══════════════════════════════════════════════════════════════ */
+
+.co-wrap {
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+/* ── Banner ── */
+.co-banner {
+  position: relative;
+  width: 100%;
+  height: 200px;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  display: flex; align-items: flex-end;
+  overflow: hidden;
+}
+.co-banner-overlay {
+  position: absolute; inset: 0;
+  background: linear-gradient(to bottom, rgba(0,0,0,.1) 20%, rgba(0,0,0,.78));
+}
+.co-banner-emoji {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 60px; opacity: .65;
+}
+.co-banner-content {
+  position: relative; z-index: 1;
+  padding: 20px 24px; flex: 1;
+}
+.co-title {
+  font-size: 21px; font-weight: 800; color: #fff;
+  text-shadow: 0 1px 6px rgba(0,0,0,.5);
+  margin-bottom: 8px; line-height: 1.3;
+}
+.co-badges {
+  display: flex; gap: 10px; flex-wrap: wrap;
+}
+.co-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: rgba(255,255,255,.15); backdrop-filter: blur(4px);
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: 20px; padding: 4px 12px;
+  font-size: 12px; font-weight: 600; color: #fff;
+}
+.co-badge i { font-size: 11px; }
+
+/* ── Description ── */
+.co-desc {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-top: none;
+  padding: 14px 20px;
+  font-size: 13px; color: var(--text-secondary); line-height: 1.65;
+}
+
+/* ── Chapters area ── */
+.co-chapters-area {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-top: none;
+  border-radius: 0 0 var(--r-xl) var(--r-xl);
+  overflow: hidden;
+  margin-bottom: 0;
+}
+/* When no desc, round top corners of chapters area */
+.co-banner + .co-chapters-area {
+  border-top: none;
+}
+
+.co-chapters-header,
+.co-video-header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px; font-weight: 700; color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+/* ── Chapter list ── */
+.co-chapter-list {
+  display: flex; flex-direction: column;
+}
+.co-chapter-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+  min-width: 0;
+}
+.co-chapter-item:last-child { border-bottom: none; }
+.co-chapter-item:hover { background: var(--bg-hover); }
+.co-chapter-item.active {
+  background: rgba(79,142,247,.08);
+  border-left: 3px solid var(--primary);
+}
+.co-chapter-num {
+  width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg-input); border: 1px solid var(--border-subtle);
+  font-size: 11px; font-weight: 800; color: var(--text-muted);
+}
+.co-chapter-item.active .co-chapter-num {
+  background: var(--primary); color: #fff; border-color: var(--primary);
+}
+.co-chapter-info { flex: 1; min-width: 0; }
+.co-chapter-title {
+  font-size: 13px; font-weight: 600; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.co-chapter-meta {
+  font-size: 11px; color: var(--text-muted); margin-top: 3px;
+  display: flex; align-items: center; gap: 4px;
+}
+.co-chapter-meta i { font-size: 10px; }
+.co-chapter-arrow {
+  font-size: 11px; color: var(--text-muted); flex-shrink: 0;
+  transition: transform var(--t-fast); opacity: .6;
+}
+.co-chapter-item.active .co-chapter-arrow {
+  transform: rotate(90deg); color: var(--primary); opacity: 1;
+}
+
+/* ── Video area (slides below chapters) ── */
+.co-video-area {
+  background: var(--bg-card);
+}
+.co-video-header {
+  background: rgba(79,142,247,.06);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.co-video-list {
+  display: flex; flex-direction: column;
+}
+.co-video-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+  min-width: 0;
+}
+.co-video-item:last-child { border-bottom: none; }
+.co-video-item:hover { background: var(--bg-hover); }
+.co-video-item.watched { opacity: .75; }
+.co-video-num {
+  width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg-input); border: 1px solid var(--border-subtle);
+  font-size: 11px; font-weight: 800; color: var(--text-muted);
+}
+.co-video-num.is-watched {
+  background: rgba(16,185,129,.15); border-color: rgba(16,185,129,.3);
+  color: var(--success);
+}
+.co-video-info { flex: 1; min-width: 0; }
+.co-video-title {
+  font-size: 13px; font-weight: 600; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.co-video-meta {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 11px; color: var(--text-muted); margin-top: 3px;
+}
+.co-video-meta i { font-size: 10px; }
+.co-video-meta .text-success { color: var(--success); }
+.co-video-play {
+  width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(79,142,247,.1); border: 1px solid rgba(79,142,247,.2);
+  color: var(--primary); font-size: 10px; cursor: pointer;
+  transition: all var(--t-fast) var(--ease);
+}
+.co-video-item:hover .co-video-play {
+  background: var(--primary); color: #fff;
+  box-shadow: 0 3px 10px rgba(79,142,247,.4);
+}
+
+/* ── Responsive ── */
+@media (max-width: 640px) {
+  .co-banner { height: 160px; }
+  .co-title { font-size: 17px; }
+  .co-banner-content { padding: 14px 16px; }
+  .co-chapter-item { padding: 11px 14px; }
+  .co-video-item { padding: 10px 14px; }
+  .co-chapters-header, .co-video-header { padding: 10px 14px; }
+}

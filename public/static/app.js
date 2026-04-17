@@ -670,6 +670,9 @@ async function selectCourseFromTable(courseId) {
   // Đảm bảo S.courses đã có dữ liệu (đồng bộ với allCourses)
   if (!S.courses || !S.courses.length) S.courses = allCourses
 
+  // Reset chapter state for fresh selection
+  S.currentChapter = null
+
   // Tìm course item trong sidebar (data-id là string nên ép kiểu)
   const sidebarItem = document.querySelector(`.course-item[data-id="${courseId}"]`)
   if (sidebarItem) {
@@ -682,16 +685,28 @@ async function selectCourseFromTable(courseId) {
   S.currentCourse = allCourses.find(c => c.id == courseId) // dùng == để match string/number
   if (!S.currentCourse) return
 
-  showCourseOverview()
-  setBreadcrumb()
+  // Show loading state immediately
+  _renderCourseWithChapters(S.currentCourse, [])
+  _updateCourseBreadcrumb(S.currentCourse)
+  // Show spinner in chapters area
+  const ca = document.getElementById('co-chapters-area')
+  if (ca) ca.innerHTML = `<div class="loading-screen" style="padding:36px 0"><div class="spinner"></div><p style="font-size:13px;margin-top:8px;color:var(--text-muted)">Đang tải nội dung...</p></div>`
 
   try {
     S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
-    // Sidebar có thể chưa có element chs-X, bỏ qua nếu không tìm thấy
+    // Update sidebar if element exists
     const chsEl = document.getElementById(`chs-${courseId}`)
     if (chsEl) renderChaptersInNav(chsEl, S.chapters)
+    // Re-render overview with chapters
+    _renderCourseWithChapters(S.currentCourse, S.chapters)
+    // Auto-load first chapter
+    if (S.chapters.length > 0) {
+      _autoSelectChapter(S.chapters[0])
+    }
   } catch (err) {
     console.warn('selectCourseFromTable chapters load error:', err)
+    const ca2 = document.getElementById('co-chapters-area')
+    if (ca2) ca2.innerHTML = `<div class="empty-state" style="padding:32px 0"><i class="fas fa-exclamation-triangle empty-icon" style="color:var(--danger)"></i><p style="font-size:13px">Lỗi tải dữ liệu khóa học</p></div>`
   }
 }
 
@@ -778,9 +793,12 @@ async function selectCourse(courseId, el) {
   const chsEl = document.getElementById(`chs-${courseId}`)
   if (!chsEl) {
     // Element không tìm thấy (sidebar chưa ready) — vẫn load chapter
+    S.currentChapter = null
     try {
       S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
-      showCourseOverview()
+      _renderCourseWithChapters(S.currentCourse, S.chapters)
+      _updateCourseBreadcrumb(S.currentCourse)
+      if (S.chapters.length > 0) _autoSelectChapter(S.chapters[0])
     } catch { showError('Lỗi tải dữ liệu khóa học') }
     return
   }
@@ -790,8 +808,14 @@ async function selectCourse(courseId, el) {
 
   try {
     S.chapters = await apiGet(`/api/courses/${courseId}/chapters`)
+    S.currentChapter = null // reset so overview auto-picks first
     renderChaptersInNav(chsEl, S.chapters)
-    showCourseOverview()
+    _renderCourseWithChapters(S.currentCourse, S.chapters)
+    _updateCourseBreadcrumb(S.currentCourse)
+    // Auto-select first chapter
+    if (S.chapters.length > 0) {
+      _autoSelectChapter(S.chapters[0])
+    }
   } catch { chsEl.innerHTML = `<p style="font-size:11px;color:var(--danger);padding:8px 10px">Lỗi tải dữ liệu</p>` }
 }
 
@@ -817,11 +841,20 @@ async function selectChapter(chapterId, el, e) {
   document.querySelectorAll('.chapter-item').forEach(x => x.classList.remove('active'))
   el.classList.add('active')
   S.currentChapter = S.chapters.find(c => c.id === chapterId)
+
+  // If course overview is in the DOM (inline mode), render inline
+  const coChapterList = document.getElementById('co-chapter-list')
+  if (coChapterList) {
+    selectChapterFromOverview(chapterId)
+    return
+  }
+
+  // Fallback: standalone video list (legacy)
   setBreadcrumb()
   showChapterLoading()
   try {
     S.videos = await apiGet(`/api/chapters/${chapterId}/videos`)
-    renderVideoList()
+    _renderVideosInOverview(S.currentChapter, S.videos)
   } catch { showError('Lỗi tải danh sách video') }
 }
 
@@ -856,38 +889,250 @@ function showWelcome() {
 function showCourseOverview() {
   const c = S.currentCourse
   if (!c) return
+
+  // If chapters already loaded, auto-select first chapter immediately
+  if (S.chapters && S.chapters.length > 0) {
+    _renderCourseWithChapters(c, S.chapters)
+    // Auto-load first chapter's videos
+    const firstChapter = S.chapters[0]
+    if (firstChapter && !S.currentChapter) {
+      _autoSelectChapter(firstChapter)
+    }
+    return
+  }
+
+  // Show skeleton while loading chapters
   const [bg1, bg2] = courseColor(c.id)
   const bannerStyle = c.thumbnail_url
     ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
     : `background:linear-gradient(135deg,${bg1},${bg2});`
 
   document.getElementById('main-content').innerHTML = `
-  <div class="fade-in" style="max-width:860px;margin:0 auto">
-    <div class="course-hero" style="padding:0;overflow:hidden;margin-bottom:20px">
-      <div style="${bannerStyle}width:100%;height:180px;display:flex;align-items:flex-end;position:relative;border-radius:var(--r-xl) var(--r-xl) 0 0">
-        <div style="position:absolute;inset:0;background:linear-gradient(to bottom,transparent 30%,rgba(0,0,0,0.75));border-radius:inherit"></div>
-        ${!c.thumbnail_url ? `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:56px;opacity:.7">🎓</div>` : ''}
-        <div style="position:relative;padding:20px 24px;flex:1">
-          <h2 style="font-size:20px;font-weight:800;color:#fff;margin-bottom:6px;text-shadow:0 1px 4px rgba(0,0,0,0.5)">${escHtml(c.title)}</h2>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <span class="stat-badge"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
-            <span class="stat-badge"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
-          </div>
+  <div class="fade-in co-wrap">
+    <div class="co-banner" style="${bannerStyle}">
+      <div class="co-banner-overlay"></div>
+      ${!c.thumbnail_url ? `<div class="co-banner-emoji">🎓</div>` : ''}
+      <div class="co-banner-content">
+        <h2 class="co-title">${escHtml(c.title)}</h2>
+        <div class="co-badges">
+          <span class="co-badge"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
+          <span class="co-badge"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
         </div>
       </div>
-      ${c.description ? `<div style="padding:16px 20px;background:var(--bg-card);border:1px solid var(--border-subtle);border-top:none;border-radius:0 0 var(--r-xl) var(--r-xl)"><p style="font-size:14px;color:var(--text-secondary);line-height:1.6">${escHtml(c.description)}</p></div>` : ''}
     </div>
-    <div class="card" style="padding:20px">
-      <div style="display:flex;align-items:center;gap:10px;color:var(--text-muted);font-size:14px">
-        <i class="fas fa-hand-point-left" style="color:var(--primary);font-size:16px"></i>
-        Chọn một chương từ menu bên trái để xem danh sách bài học
+    ${c.description ? `<div class="co-desc">${escHtml(c.description)}</div>` : ''}
+    <div class="co-chapters-area" id="co-chapters-area">
+      <div class="loading-screen" style="padding:40px 0">
+        <div class="spinner"></div>
+        <p style="font-size:13px;margin-top:8px;color:var(--text-muted)">Đang tải nội dung...</p>
       </div>
     </div>
   </div>`
-  document.getElementById('breadcrumb').innerHTML = `
+
+  _updateCourseBreadcrumb(c)
+}
+
+function _updateCourseBreadcrumb(c) {
+  const bc = document.getElementById('breadcrumb')
+  if (!bc) return
+  bc.innerHTML = `
     <i class="fas fa-home" style="color:var(--text-muted);font-size:13px;cursor:pointer" onclick="showWelcome()"></i>
     <span class="sep">/</span>
     <span class="current">${escHtml(c.title)}</span>`
+}
+
+function _renderCourseWithChapters(c, chapters) {
+  const [bg1, bg2] = courseColor(c.id)
+  const bannerStyle = c.thumbnail_url
+    ? `background:url('${escHtml(c.thumbnail_url)}') center/cover no-repeat;`
+    : `background:linear-gradient(135deg,${bg1},${bg2});`
+
+  document.getElementById('main-content').innerHTML = `
+  <div class="fade-in co-wrap">
+    <div class="co-banner" style="${bannerStyle}">
+      <div class="co-banner-overlay"></div>
+      ${!c.thumbnail_url ? `<div class="co-banner-emoji">🎓</div>` : ''}
+      <div class="co-banner-content">
+        <h2 class="co-title">${escHtml(c.title)}</h2>
+        <div class="co-badges">
+          <span class="co-badge"><i class="fas fa-layer-group"></i>${c.chapter_count||0} chương</span>
+          <span class="co-badge"><i class="fas fa-play-circle"></i>${c.video_count||0} bài học</span>
+        </div>
+      </div>
+    </div>
+    ${c.description ? `<div class="co-desc">${escHtml(c.description)}</div>` : ''}
+    <div class="co-chapters-area" id="co-chapters-area">
+      ${_buildChaptersBlock(chapters)}
+    </div>
+  </div>`
+
+  _updateCourseBreadcrumb(c)
+}
+
+function _buildChaptersBlock(chapters) {
+  if (!chapters || !chapters.length) {
+    return `<div class="empty-state" style="padding:32px 0">
+      <span class="empty-icon">📂</span>
+      <p style="font-size:13px;color:var(--text-muted)">Khóa học chưa có nội dung</p>
+    </div>`
+  }
+  return `
+    <div class="co-chapters-header">
+      <i class="fas fa-layer-group" style="color:var(--primary);font-size:13px"></i>
+      <span>Nội dung khóa học</span>
+      <span class="count-badge">${chapters.length} chương</span>
+    </div>
+    <div class="co-chapter-list" id="co-chapter-list">
+      ${chapters.map((ch, i) => `
+        <div class="co-chapter-item${S.currentChapter?.id === ch.id ? ' active' : ''}"
+          id="co-ch-${ch.id}"
+          onclick="selectChapterFromOverview(${ch.id})">
+          <div class="co-chapter-num">${i+1}</div>
+          <div class="co-chapter-info">
+            <div class="co-chapter-title">${escHtml(ch.title)}</div>
+            <div class="co-chapter-meta">
+              <i class="fas fa-film"></i>${ch.video_count||0} bài học
+            </div>
+          </div>
+          <div class="co-chapter-arrow">
+            <i class="fas fa-chevron-right"></i>
+          </div>
+        </div>`).join('')}
+    </div>
+    <!-- Video list area (loads below chapters) -->
+    <div class="co-video-area" id="co-video-area"></div>`
+}
+
+async function _autoSelectChapter(chapter) {
+  S.currentChapter = chapter
+  // Mark active in sidebar
+  document.querySelectorAll('.chapter-item').forEach(x => x.classList.remove('active'))
+  const sidebarCh = document.querySelector(`.chapter-item[data-id="${chapter.id}"]`)
+  if (sidebarCh) sidebarCh.classList.add('active')
+  // Load videos
+  try {
+    S.videos = await apiGet(`/api/chapters/${chapter.id}/videos`)
+    _renderVideosInOverview(chapter, S.videos)
+    _highlightChapterItem(chapter.id)
+  } catch {
+    const va = document.getElementById('co-video-area')
+    if (va) va.innerHTML = `<p style="color:var(--danger);font-size:13px;padding:12px 0">Lỗi tải bài học</p>`
+  }
+}
+
+async function selectChapterFromOverview(chapterId) {
+  const chapter = S.chapters.find(c => c.id === chapterId)
+  if (!chapter) return
+  S.currentChapter = chapter
+
+  // Update breadcrumb
+  const bc = document.getElementById('breadcrumb')
+  if (bc && S.currentCourse) {
+    bc.innerHTML = `
+      <i class="fas fa-home" style="color:var(--text-muted);font-size:13px;cursor:pointer" onclick="showWelcome()"></i>
+      <span class="sep">/</span>
+      <span style="color:var(--text-muted);cursor:pointer;font-size:13px" onclick="showCourseOverview()">${escHtml(S.currentCourse.title)}</span>
+      <span class="sep">/</span>
+      <span class="current">${escHtml(chapter.title)}</span>`
+  }
+
+  // Highlight sidebar chapter
+  document.querySelectorAll('.chapter-item').forEach(x => x.classList.remove('active'))
+  const sidebarCh = document.querySelector(`.chapter-item[data-id="${chapterId}"]`)
+  if (sidebarCh) sidebarCh.classList.add('active')
+
+  // Highlight chapter row in overview
+  _highlightChapterItem(chapterId)
+
+  // Show loading in video area
+  const va = document.getElementById('co-video-area')
+  if (va) va.innerHTML = `<div style="display:flex;align-items:center;gap:10px;padding:16px 0;color:var(--text-muted);font-size:13px"><div class="spinner" style="width:16px;height:16px;border-width:2px"></div>Đang tải bài học...</div>`
+
+  try {
+    S.videos = await apiGet(`/api/chapters/${chapterId}/videos`)
+    _renderVideosInOverview(chapter, S.videos)
+  } catch {
+    if (va) va.innerHTML = `<p style="color:var(--danger);font-size:13px;padding:12px 0"><i class="fas fa-exclamation-triangle"></i> Lỗi tải bài học</p>`
+  }
+}
+
+function _highlightChapterItem(chapterId) {
+  document.querySelectorAll('.co-chapter-item').forEach(el => {
+    el.classList.toggle('active', el.id === `co-ch-${chapterId}`)
+  })
+}
+
+function _renderVideosInOverview(chapter, videos) {
+  const va = document.getElementById('co-video-area')
+  if (!va) return
+
+  if (!videos || !videos.length) {
+    va.innerHTML = `<div class="empty-state" style="padding:24px 0">
+      <span class="empty-icon">🎬</span>
+      <p style="font-size:13px;color:var(--text-muted)">Chương này chưa có bài học nào</p>
+    </div>`
+    return
+  }
+
+  va.innerHTML = `
+    <div class="co-video-header">
+      <i class="fas fa-play-circle" style="color:var(--primary);font-size:13px"></i>
+      <span>${escHtml(chapter.title)}</span>
+      <span class="count-badge">${videos.length} bài</span>
+    </div>
+    <div class="co-video-list">
+      ${videos.map((v, i) => {
+        const watched = v.watched
+        return `
+        <div class="co-video-item${watched ? ' watched' : ''}"
+          onclick="watchVideo(${v.id}, \`${escHtml(v.title)}\`, ${v.chapter_id})">
+          <div class="co-video-num ${watched ? 'is-watched' : ''}">
+            ${watched ? '<i class="fas fa-check"></i>' : (i+1)}
+          </div>
+          <div class="co-video-info">
+            <div class="co-video-title">${escHtml(v.title)}</div>
+            <div class="co-video-meta">
+              ${v.duration ? `<span><i class="fas fa-clock"></i>${v.duration}</span>` : ''}
+              <span class="${watched ? 'text-success' : ''}">${watched ? '<i class="fas fa-check-circle"></i> Đã xem' : '<i class="far fa-circle"></i> Chưa xem'}</span>
+            </div>
+          </div>
+          <button class="co-video-play" onclick="event.stopPropagation();watchVideo(${v.id}, \`${escHtml(v.title)}\`, ${v.chapter_id})">
+            <i class="fas fa-play"></i>
+          </button>
+        </div>`
+      }).join('')}
+    </div>`
+}
+
+// Keep legacy renderVideoList for back-nav from watch page
+function renderVideoList() {
+  const ch = S.currentChapter
+  const videos = S.videos
+  document.getElementById('breadcrumb').innerHTML = `
+    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px;cursor:pointer" onclick="showWelcome()"></i>
+    <span class="sep">/</span>
+    <span style="color:var(--text-muted);cursor:pointer;font-size:13px" onclick="showCourseOverviewFromBack()">${S.currentCourse?.title}</span>
+    <span class="sep">/</span>
+    <span class="current">${ch?.title}</span>`
+
+  // Use the new course overview with chapters
+  showCourseOverviewFromBack()
+}
+
+async function showCourseOverviewFromBack() {
+  if (!S.currentCourse) { showWelcome(); return }
+  if (!S.chapters || !S.chapters.length) {
+    try {
+      S.chapters = await apiGet(`/api/courses/${S.currentCourse.id}/chapters`)
+    } catch {}
+  }
+  _renderCourseWithChapters(S.currentCourse, S.chapters)
+  if (S.currentChapter && S.videos) {
+    _highlightChapterItem(S.currentChapter.id)
+    _renderVideosInOverview(S.currentChapter, S.videos)
+  } else if (S.chapters && S.chapters.length) {
+    _autoSelectChapter(S.chapters[0])
+  }
 }
 
 function showChapterLoading() {
@@ -900,32 +1145,6 @@ function showError(msg) {
   <div class="empty-state">
     <i class="fas fa-exclamation-triangle empty-icon" style="color:var(--danger)"></i>
     <h3>${msg}</h3>
-  </div>`
-}
-
-function renderVideoList() {
-  const ch = S.currentChapter
-  const videos = S.videos
-  document.getElementById('breadcrumb').innerHTML = `
-    <i class="fas fa-home" style="color:var(--text-muted);font-size:13px"></i>
-    <span class="sep">/</span>
-    <span style="color:var(--text-muted);cursor:pointer;font-size:13px" onclick="showCourseOverview()">${S.currentCourse?.title}</span>
-    <span class="sep">/</span>
-    <span class="current">${ch?.title}</span>`
-
-  document.getElementById('main-content').innerHTML = `
-  <div class="fade-in" style="max-width:800px;margin:0 auto">
-    <div style="display:flex;align-items:center;gap:12px;margin-bottom:22px">
-      <button class="icon-btn" onclick="showCourseOverview()"><i class="fas fa-arrow-left"></i></button>
-      <div>
-        <h2 style="font-size:18px;color:var(--text-primary)">${ch?.title}</h2>
-        <p style="font-size:13px;color:var(--text-muted);margin-top:2px">${videos.length} bài học trong chương này</p>
-      </div>
-    </div>
-    ${videos.length === 0
-      ? `<div class="empty-state"><span class="empty-icon">🎬</span><h3>Chưa có bài học</h3><p>Chương này chưa có video nào</p></div>`
-      : `<div class="video-grid">${videos.map((v, i) => buildVideoCard(v, i)).join('')}</div>`
-    }
   </div>`
 }
 
