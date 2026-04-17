@@ -2,8 +2,38 @@
 //  EduDrive — Frontend SPA
 //  Security: Drive IDs never exposed to frontend
 //  Video: Token-based iframe embed (bypass 100MB)
-//  v2.0 — Enhanced UI + Drive link hidden
+//  v3.0 — Light/Dark theme toggle
 // ═══════════════════════════════════════════════════
+
+// ─── Theme ─────────────────────────────────────────
+;(function initTheme() {
+  const saved = localStorage.getItem('edu_theme') || 'dark'
+  document.documentElement.setAttribute('data-theme', saved)
+})()
+
+function getTheme() { return document.documentElement.getAttribute('data-theme') || 'dark' }
+
+function toggleTheme() {
+  const next = getTheme() === 'dark' ? 'light' : 'dark'
+  document.documentElement.setAttribute('data-theme', next)
+  localStorage.setItem('edu_theme', next)
+  // Update all toggle buttons in DOM
+  document.querySelectorAll('.theme-toggle-knob').forEach(k => {
+    k.innerHTML = next === 'light' ? '🌙' : '☀️'
+  })
+  document.querySelectorAll('.theme-toggle-label').forEach(l => {
+    l.textContent = next === 'light' ? 'Sáng' : 'Tối'
+  })
+}
+
+function buildThemeToggle() {
+  const isDark = getTheme() === 'dark'
+  return `
+  <button class="theme-toggle" onclick="toggleTheme()" title="Chuyển chế độ sáng/tối" aria-label="Toggle theme">
+    <div class="theme-toggle-knob">${isDark ? '☀️' : '🌙'}</div>
+  </button>
+  <span class="theme-toggle-label">${isDark ? 'Tối' : 'Sáng'}</span>`
+}
 
 const API = axios.create({ baseURL: '/', withCredentials: true })
 
@@ -215,6 +245,11 @@ function buildSidebar() {
     </nav>
 
     <div class="sidebar-footer">
+      <div class="sidebar-theme-row">
+        <i class="fas fa-circle-half-stroke" style="font-size:12px;color:var(--text-muted)"></i>
+        <span style="font-size:12px;color:var(--text-muted);font-weight:500;flex:1">Giao diện</span>
+        ${buildThemeToggle()}
+      </div>
       <div class="user-card">
         <div class="user-avatar">${u?.username?.[0]?.toUpperCase() || 'U'}</div>
         <div class="user-info">
@@ -243,10 +278,13 @@ function buildTopbar(breadcrumb = '') {
       <span class="current">${breadcrumb || 'Trang chủ'}</span>
     </div>
     <div class="topbar-actions">
+      <div class="theme-toggle-wrap">
+        ${buildThemeToggle()}
+      </div>
       ${isAdmin ? `
       <button class="btn btn-secondary btn-sm" onclick="go('/admin')" title="Quản trị">
         <i class="fas fa-sliders"></i>
-        <span style="display:none" id="admin-btn-text"> Quản trị</span>
+        <span class="admin-btn-label"> Quản trị</span>
       </button>` : ''}
       <button class="icon-btn" onclick="logout()" title="Đăng xuất">
         <i class="fas fa-sign-out-alt"></i>
