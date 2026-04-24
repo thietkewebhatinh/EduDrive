@@ -1,0 +1,25 @@
+🚀 Hướng dẫn chạy ở local
+Sau khi giải nén:
+
+Copy# 1. Giải nén
+tar -xzf hoc-ai-source.tar.gz
+cd webapp
+
+# 2. Cài dependencies
+npm install
+
+# 3. Tạo file biến môi trường local
+cat > .dev.vars << 'EOF'
+JWT_SECRET=edudrive-default-secret-2024
+EOF
+
+# 4. Tạo D1 database local và chạy migrations
+npx wrangler d1 create hoc-ai-production     # Copy database_id vào wrangler.jsonc
+npx wrangler d1 migrations apply hoc-ai-production --local
+
+# 5. Seed dữ liệu mẫu
+npx wrangler d1 execute hoc-ai-production --local --file=./seed.sql
+
+# 6. Build và chạy dev
+npm run build
+npx wrangler pages dev dist --d1=hoc-ai-production --local --port 3000
